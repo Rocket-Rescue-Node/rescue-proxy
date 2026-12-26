@@ -3,8 +3,8 @@ module github.com/Rocket-Rescue-Node/rescue-proxy
 go 1.27.0
 
 require (
-	github.com/Rocket-Rescue-Node/credentials v0.0.0-20240224174210-626742fc699e
-	github.com/Rocket-Rescue-Node/guarded-beacon-proxy v0.2.1
+	github.com/Rocket-Rescue-Node/credentials v0.0.0-20261226050112-4b19b8dd17a0
+	github.com/Rocket-Rescue-Node/guarded-beacon-proxy v0.2.2-0.20261226043802-e8c94cb69491
 	github.com/allegro/bigcache/v3 v3.1.0
 	github.com/attestantio/go-eth2-client v0.27.2
 	github.com/ethereum/go-ethereum v1.17.0
