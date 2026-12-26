@@ -306,6 +306,14 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 			return gbp.BadRequest, fmt.Errorf("error parsing pubkey from request body: %v", err)
 		}
 
+		// The signature proves that the user has custody of the validator, whichever node they logged in as.
+		// We have to check it, because not every BN does before it updates the validator's fee recipient.
+		if err := verifyRegistration(validator, pr.CL.BuilderDomain()); err != nil {
+			pr.m.Counter("register_validator_invalid_signature").Inc()
+			pr.Logger.Warn("Invalid signature in register_validator request", zap.Error(err), zap.String("pubkey", pubkey.String()))
+			return gbp.BadRequest, fmt.Errorf("error verifying registration for pubkey %s: %w", pubkey.String(), err)
+		}
+
 		// Grab the expected fee recipient for the pubkey
 		rpInfo, err := pr.EL.GetRPInfo(pubkey)
 		if err != nil {
@@ -316,8 +324,8 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 		pr.logCredentialSharing(authInfo, rpInfo, nil)
 		if rpInfo == nil {
 			// Solo validators can do whatever they want in register_validator.
-			// The endpoint requires a signature, which the BN will validate, so
-			// we know for sure that the downstream user has custody of the BLS keys.
+			// We validated the signature above, so we know for sure that the
+			// downstream user has custody of the BLS keys.
 
 			// The only thing to do is record some metrics
 

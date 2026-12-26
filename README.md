@@ -10,6 +10,7 @@
 1. Robust caching for frequently accessed immutable and mutable chain data
 1. GRPC support for Prysm; HTTP support for Nimbus, Lighthouse, Lodestar, and Teku
 1. Fee Recipient validation for Solo staker validator clients
+1. Signature validation for `register_validator` requests
 1. An [allowlist](router/endpoints.go) of the Beacon API endpoints which validator clients need. All others, such as admin endpoints, are refused
 1. Detailed logging and [metrics](https://status.rescuenode.com).
 1. A gRPC API allowing [rescue-api](https://github.com/Rocket-Rescue-Node/rescue-api) to see views of currently active solo and Rocket Pool node operators

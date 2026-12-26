@@ -19,8 +19,11 @@ import (
 	"github.com/Rocket-Rescue-Node/credentials/pb"
 	gbp "github.com/Rocket-Rescue-Node/guarded-beacon-proxy"
 	"github.com/Rocket-Rescue-Node/rescue-proxy/config"
+	"github.com/Rocket-Rescue-Node/rescue-proxy/executionlayer"
 	"github.com/Rocket-Rescue-Node/rescue-proxy/metrics"
 	"github.com/Rocket-Rescue-Node/rescue-proxy/test"
+	apiv1 "github.com/attestantio/go-eth2-client/api/v1"
+	"github.com/attestantio/go-eth2-client/spec/bellatrix"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common"
 	rptypes "github.com/rocket-pool/smartnode/bindings/types"
@@ -143,6 +146,63 @@ func (rt routerTest) request(t *testing.T, username, pw, method, path, body stri
 		t.Fatal(err)
 	}
 	return resp.StatusCode, string(respBody)
+}
+
+// registration returns a register_validator entry for a validator, which is signed by signer's key
+func (rt routerTest) registration(t *testing.T, pubkey, signer rptypes.ValidatorPubkey, feeRecipient string) string {
+	t.Helper()
+	message := &apiv1.ValidatorRegistration{
+		FeeRecipient: bellatrix.ExecutionAddress(common.HexToAddress(feeRecipient)),
+		GasLimit:     1,
+		Timestamp:    time.Unix(1, 0),
+		Pubkey:       phase0.BLSPubKey(pubkey),
+	}
+	objectRoot, err := message.HashTreeRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signingData := &phase0.SigningData{ObjectRoot: objectRoot, Domain: rt.pr.CL.BuilderDomain()}
+	signingRoot, err := signingData.HashTreeRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	signature := rt.pr.CL.(*test.MockConsensusLayer).Keys[signer].Sign(signingRoot)
+	return registrationJSON(pubkey, feeRecipient, fmt.Sprintf("0x%x", signature))
+}
+
+func registrationJSON(pubkey rptypes.ValidatorPubkey, feeRecipient string, signature string) string {
+	return fmt.Sprintf(`
+			{
+				"message": {
+					"gas_limit": "1",
+					"timestamp": "1",
+					"pubkey": "%s",
+					"fee_recipient": "%s"
+				},
+				"signature": "%s"
+			}`, pubkey.String(), feeRecipient, signature)
+}
+
+// soloValidator returns the pubkey and withdrawal address of a validator which isn't a RP or stakewise validator
+func (rt routerTest) soloValidator(t *testing.T) (rptypes.ValidatorPubkey, common.Address) {
+	t.Helper()
+	el := rt.pr.EL.(*test.MockExecutionLayer)
+	validators, err := rt.pr.CL.GetValidators()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range validators {
+		pubkey := rptypes.ValidatorPubkey(v.Validator.PublicKey)
+		withdrawalAddress := common.BytesToAddress(v.Validator.WithdrawalCredentials)
+		_, isRP := el.VMap[pubkey]
+		_, isSW := el.SWVaults[withdrawalAddress]
+		if !isRP && !isSW && v.Validator.WithdrawalCredentials[0] != 0x00 {
+			return pubkey, withdrawalAddress
+		}
+	}
+	t.Fatal("no solo validators")
+	return rptypes.ValidatorPubkey{}, common.Address{}
 }
 
 func TestRouterStartStop(t *testing.T) {
@@ -821,17 +881,8 @@ func TestRouterRVSolo(t *testing.T) {
 	}
 
 	body := fmt.Sprintf(`
-			[{
-				"message": {
-					"gas_limit": "1",
-					"timestamp": "1",
-					"pubkey": "%s",
-					"fee_recipient": "%s"
-				},
-				"signature": "0x1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505cc411d61252fb6cb3fa0017b679f8bb2305b26a285fa2737f175668d0dff91cc1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505"
-			}]`,
-		pubkey.String(),
-		"0xabcf8e0d4e9587369b2301d0790347320302cc09")
+			[%s]`,
+		rt.registration(t, pubkey, pubkey, "0xabcf8e0d4e9587369b2301d0790347320302cc09"))
 	t.Log("body", body)
 	username, pw := rt.validAuth(t, true)
 	resp, err := http.Post(
@@ -920,29 +971,11 @@ func TestRouterRVRP(t *testing.T) {
 	rEth := rt.pr.EL.(*test.MockExecutionLayer).REth
 
 	body := fmt.Sprintf(`
-			[{
-				"message": {
-					"gas_limit": "1",
-					"timestamp": "1",
-					"pubkey": "%s",
-					"fee_recipient": "%s"
-				},
-				"signature": "0x1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505cc411d61252fb6cb3fa0017b679f8bb2305b26a285fa2737f175668d0dff91cc1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505"
-			},
-			{
-				"message": {
-					"gas_limit": "1",
-					"timestamp": "1",
-					"pubkey": "%s",
-					"fee_recipient": "%s"
-				},
-				"signature": "0x1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505cc411d61252fb6cb3fa0017b679f8bb2305b26a285fa2737f175668d0dff91cc1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505"
-			}
+			[%s,
+			%s
 			]`,
-		pubkeys[0].String(),
-		frs[0].String(),
-		pubkeys[1].String(),
-		rEth.String(),
+		rt.registration(t, pubkeys[0], pubkeys[0], frs[0].String()),
+		rt.registration(t, pubkeys[1], pubkeys[1], rEth.String()),
 	)
 	t.Log("body", body)
 
@@ -982,29 +1015,11 @@ func TestRouterRVCheater(t *testing.T) {
 	username, pw := rt.validAuth(t, false)
 
 	body := fmt.Sprintf(`
-			[{
-				"message": {
-					"gas_limit": "1",
-					"timestamp": "1",
-					"pubkey": "%s",
-					"fee_recipient": "%s"
-				},
-				"signature": "0x1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505cc411d61252fb6cb3fa0017b679f8bb2305b26a285fa2737f175668d0dff91cc1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505"
-			},
-			{
-				"message": {
-					"gas_limit": "1",
-					"timestamp": "1",
-					"pubkey": "%s",
-					"fee_recipient": "%s"
-				},
-				"signature": "0x1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505cc411d61252fb6cb3fa0017b679f8bb2305b26a285fa2737f175668d0dff91cc1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505"
-			}
+			[%s,
+			%s
 			]`,
-		pubkeys[0].String(),
-		frs[0].String(),
-		pubkeys[1].String(),
-		"0xabcf8e0d4e9587369b2301d0790347320302cc09",
+		rt.registration(t, pubkeys[0], pubkeys[0], frs[0].String()),
+		rt.registration(t, pubkeys[1], pubkeys[1], "0xabcf8e0d4e9587369b2301d0790347320302cc09"),
 	)
 	t.Log("body", body)
 
@@ -1032,6 +1047,43 @@ func TestRouterRVCheater(t *testing.T) {
 	}
 	if !strings.HasPrefix(eMap["error"], "actual fee recipient 0xabcf8e0d4e9587369b2301d0790347320302cc09 didn't match expected fee recipient") {
 		t.Fatal("unexpected status", eMap["error"])
+	}
+}
+
+func TestRouterRVInvalidSignature(t *testing.T) {
+	errs := make(chan error)
+	rt := setup(t, errs)
+	go rt.start()
+
+	const path = "/eth/v1/validator/register_validator"
+	const attacker = "0xabcf8e0d4e9587369b2301d0790347320302cc09"
+	junk := "0x" + strings.Repeat("1b66ac1fb663c9bc59509846d6ec05345bd908eda73e670af888da41af171505", 3)
+
+	solo, _ := rt.soloValidator(t)
+	var rp rptypes.ValidatorPubkey
+	var info *executionlayer.RPInfo
+	for rp, info = range rt.pr.EL.(*test.MockExecutionLayer).VMap {
+		break
+	}
+
+	username, pw := rt.validAuth(t, false)
+	for name, registration := range map[string]string{
+		"SoloJunk":         registrationJSON(solo, attacker, junk),
+		"SoloOtherKey":     rt.registration(t, solo, rp, attacker),
+		"RPJunk":           registrationJSON(rp, info.ExpectedFeeRecipient.String(), junk),
+		"RPOtherKey":       rt.registration(t, rp, solo, info.ExpectedFeeRecipient.String()),
+		"AfterAValidEntry": rt.registration(t, solo, solo, attacker) + "," + registrationJSON(rp, info.ExpectedFeeRecipient.String(), junk),
+	} {
+		code, body := rt.request(t, username, pw, http.MethodPost, path, "["+registration+"]")
+		if code != http.StatusBadRequest || !strings.Contains(body, "error verifying registration for pubkey") {
+			t.Fatal(name, "unexpected response", code, body)
+		}
+	}
+
+	// Anyone may register a validator that they have custody of
+	code, body := rt.request(t, username, pw, http.MethodPost, path, "["+rt.registration(t, solo, solo, attacker)+"]")
+	if code != http.StatusOK {
+		t.Fatal("unexpected response", code, body)
 	}
 }
 

@@ -330,3 +330,24 @@ func TestErrorPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBuilderDomain(t *testing.T) {
+	s := httptest.NewServer(&mockHandler{t: t})
+	t.Cleanup(s.Close)
+
+	u, err := url.Parse(s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cct := setup(t, u)
+	err = cct.ccl.Init(cct.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cct.ccl.Deinit)
+
+	const mainnet = "00000001f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a9"
+	if domain := fmt.Sprintf("%x", cct.ccl.BuilderDomain()); strings.TrimPrefix(domain, "0x") != mainnet {
+		t.Fatal("unexpected domain", domain)
+	}
+}

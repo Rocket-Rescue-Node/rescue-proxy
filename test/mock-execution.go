@@ -16,6 +16,7 @@ type MockExecutionLayer struct {
 	nodes     []*executionlayer.RPInfo
 	odaoNodes []common.Address
 	VMap      map[rptypes.ValidatorPubkey]*executionlayer.RPInfo
+	Keys      map[rptypes.ValidatorPubkey]*Key
 	REth      common.Address
 	SWVaults  map[common.Address]common.Address
 }
@@ -31,6 +32,7 @@ func NewMockExecutionLayer(numNodes int, numOdaoNodes int, numValidators int, nu
 	out.nodes = make([]*executionlayer.RPInfo, 0, numNodes)
 	out.odaoNodes = make([]common.Address, 0, numOdaoNodes)
 	out.VMap = make(map[rptypes.ValidatorPubkey]*executionlayer.RPInfo, numValidators)
+	out.Keys = make(map[rptypes.ValidatorPubkey]*Key, numValidators)
 
 	// Create a fake rETH address
 	out.REth = randAddress(gen)
@@ -55,7 +57,9 @@ func NewMockExecutionLayer(numNodes int, numOdaoNodes int, numValidators int, nu
 	for i := 0; i < numValidators; i++ {
 		// Pick a random node
 		info := out.nodes[gen.Int31n(int32(numNodes))]
-		out.VMap[randPubkey(gen)] = info
+		key := randKey(gen)
+		out.VMap[key.Pubkey] = info
+		out.Keys[key.Pubkey] = key
 	}
 
 	out.SWVaults = make(map[common.Address]common.Address, numSWValidators)

@@ -3,6 +3,7 @@ package consensuslayer
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/url"
 	"strconv"
 	"sync"
@@ -25,6 +26,7 @@ import (
 type ConsensusLayer interface {
 	GetValidatorInfo([]string) (map[string]*ValidatorInfo, error)
 	GetValidators() ([]*apiv1.Validator, error)
+	BuilderDomain() phase0.Domain
 }
 
 // CachingConsensusLayer provides rescue-proxy with the consensus layer information needed
@@ -47,6 +49,7 @@ type CachingConsensusLayer struct {
 
 	m             *metrics.MetricsRegistry
 	slotsPerEpoch uint64
+	builderDomain phase0.Domain
 
 	// Tracks the head update goroutine so Deinit can wait for it to exit
 	wg sync.WaitGroup
@@ -94,6 +97,11 @@ func (c *CachingConsensusLayer) Init(ctx context.Context) error {
 		c.slotsPerEpoch = 32
 	} else {
 		c.logger.Debug("Fetched slots per epoch", zap.Uint64("slots", c.slotsPerEpoch))
+	}
+
+	c.builderDomain, err = c.computeBuilderDomain(speCtx)
+	if err != nil {
+		return fmt.Errorf("couldn't compute the builder domain: %w", err)
 	}
 
 	c.logger.Info("Connected to Beacon Node", zap.String("url", c.bnURL.String()))
@@ -144,6 +152,32 @@ func (c *CachingConsensusLayer) Init(ctx context.Context) error {
 	c.logger.Info("Initialized pubkey cache")
 
 	return nil
+}
+
+// computeBuilderDomain computes the domain which register_validator messages are signed with.
+// See https://github.com/ethereum/builder-specs/blob/main/specs/bellatrix/builder.md#signing
+func (c *CachingConsensusLayer) computeBuilderDomain(ctx context.Context) (phase0.Domain, error) {
+	genesis, err := c.client.Genesis(ctx, &api.GenesisOpts{})
+	if err != nil {
+		return phase0.Domain{}, err
+	}
+
+	// The genesis validators root is left empty, per the spec
+	forkData := &phase0.ForkData{CurrentVersion: genesis.Data.GenesisForkVersion}
+	root, err := forkData.HashTreeRoot()
+	if err != nil {
+		return phase0.Domain{}, err
+	}
+
+	// DOMAIN_APPLICATION_BUILDER, followed by as much of the root as fits
+	domain := phase0.Domain{0x00, 0x00, 0x00, 0x01}
+	copy(domain[4:], root[:])
+	return domain, nil
+}
+
+// BuilderDomain returns the domain which register_validator messages are signed with.
+func (c *CachingConsensusLayer) BuilderDomain() phase0.Domain {
+	return c.builderDomain
 }
 
 // GetValidatorIfno maps a validator index to a pubkey and withdrawal credential.

@@ -5,14 +5,7 @@ import (
 
 	apiv1 "github.com/attestantio/go-eth2-client/api/v1"
 	"github.com/ethereum/go-ethereum/common"
-	rptypes "github.com/rocket-pool/smartnode/bindings/types"
 )
-
-func randPubkey(r *rand.Rand) rptypes.ValidatorPubkey {
-	out := make([]byte, rptypes.ValidatorPubkeyLength)
-	r.Read(out)
-	return rptypes.BytesToValidatorPubkey(out)
-}
 
 func randAddress(r *rand.Rand) common.Address {
 	out := make([]byte, common.AddressLength)
