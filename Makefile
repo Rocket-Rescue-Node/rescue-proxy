@@ -1,4 +1,4 @@
-VERSION = v4.0.3
+VERSION = v4.0.4
 
 ABIGEN_CMD := go run github.com/ethereum/go-ethereum/cmd/abigen@v1.16.1 --v2
 
