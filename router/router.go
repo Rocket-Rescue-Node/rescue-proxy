@@ -69,11 +69,6 @@ func (pr *ProxyRouter) logCredentialSharing(authInfo authInfo,
 			pr.m.Counter("credential_sharing_rp_to_solo").Inc()
 			return
 		}
-		// Solo validators on rv will not be looked up
-		if validatorInfo == nil {
-			return
-		}
-		// On pbp we will, so we can check
 		chainNodeAddress = validatorInfo.WithdrawalAddress
 	} else {
 		if operatorType == pb.OperatorType_OT_SOLO {
@@ -99,7 +94,7 @@ func (pr *ProxyRouter) logCredentialSharing(authInfo authInfo,
 }
 
 func (pr *ProxyRouter) readContext(ctx context.Context) (authInfo, error) {
-	// Grab the authorized node address, only used for metrics/logging
+	// Grab the authorized node address
 	authedNode, ok := ctx.Value(prContextNodeAddrKey).([]byte)
 	if !ok {
 		return authInfo{}, fmt.Errorf("unable to retrieve node address")
@@ -120,7 +115,7 @@ func (pr *ProxyRouter) readContext(ctx context.Context) (authInfo, error) {
 func (pr *ProxyRouter) rocketPoolPBPGuard(authInfo authInfo, validatorInfo *consensuslayer.ValidatorInfo, feeRecipient string) (gbp.AuthenticationStatus, error) {
 	pubkey := validatorInfo.Pubkey
 
-	rpInfo, err := pr.EL.GetRPInfo(pubkey)
+	rpInfo, err := pr.EL.GetRPInfo(pubkey, validatorInfo.WithdrawalAddress)
 	if err != nil {
 		pr.Logger.Panic("error querying cache", zap.Error(err))
 		return gbp.InternalError, fmt.Errorf("error with cache, please report it to Rescue Node maintainers")
@@ -144,7 +139,10 @@ func (pr *ProxyRouter) rocketPoolPBPGuard(authInfo authInfo, validatorInfo *cons
 
 	// rETH address is a 'safe' default fee recipient, and should be allowed.
 	// However, it does indicate a misconfigured node, so log it.
-	if strings.EqualFold(pr.EL.REthAddress().String(), feeRecipient) {
+	//
+	// Nothing in this request proves that the user has custody of the validator, so only allow it if they
+	// logged in as its node. Otherwise, they could give away someone else's fees.
+	if authInfo.nodeAddr == rpInfo.NodeAddress && strings.EqualFold(pr.EL.REthAddress().String(), feeRecipient) {
 		pr.m.Counter("prepare_beacon_reth_fee_recipient").Inc()
 		pr.Logger.Warn("prepare_beacon_proposer called with rETH fee recipient",
 			zap.String("expected", rpInfo.ExpectedFeeRecipient.String()),
@@ -297,7 +295,13 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 		return gbp.InternalError, nil
 	}
 
+	pubkeys := make([]rptypes.ValidatorPubkey, 0, len(validators))
 	for _, validator := range validators {
+		// Checking a lot of signatures takes a while, so stop if the client has gone away
+		if err := ctx.Err(); err != nil {
+			return gbp.InternalError, err
+		}
+
 		pubkeyStr := strings.TrimPrefix(validator.Message.Pubkey, "0x")
 
 		pubkey, err := rptypes.HexToValidatorPubkey(pubkeyStr)
@@ -306,18 +310,46 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 			return gbp.BadRequest, fmt.Errorf("error parsing pubkey from request body: %v", err)
 		}
 
+		// The signature proves that whoever has custody of the validator chose this fee recipient. It could be
+		// someone else who is sending it to us, though, as relays publish the registrations they receive.
+		// We have to check it, because not every BN does before it updates the validator's fee recipient.
+		// Do so before looking anything up, so that junk doesn't reach the BN.
+		if err := verifyRegistration(validator, pr.CL.BuilderDomain()); err != nil {
+			pr.m.Counter("register_validator_invalid_signature").Inc()
+			pr.Logger.Warn("Invalid signature in register_validator request", zap.Error(err), zap.String("pubkey", pubkey.String()))
+			return gbp.BadRequest, fmt.Errorf("error verifying registration for pubkey %s: %w", pubkey.String(), err)
+		}
+		pubkeys = append(pubkeys, pubkey)
+	}
+
+	// Get the pubkey->info map
+	validatorMap, err := pr.CL.GetValidatorInfoByPubkey(pubkeys)
+	if err != nil {
+		pr.Logger.Error("Error while querying CL for validator info", zap.Error(err))
+		return gbp.InternalError, nil
+	}
+
+	for i, validator := range validators {
+		pubkey := pubkeys[i]
+
+		validatorInfo, found := validatorMap[pubkey]
+		if !found {
+			// The validator isn't on the beacon chain yet, so it can't propose, and has no fee recipient to check.
+			continue
+		}
+
 		// Grab the expected fee recipient for the pubkey
-		rpInfo, err := pr.EL.GetRPInfo(pubkey)
+		rpInfo, err := pr.EL.GetRPInfo(pubkey, validatorInfo.WithdrawalAddress)
 		if err != nil {
 			pr.Logger.Panic("error querying cache", zap.Error(err))
 			return gbp.InternalError, fmt.Errorf("error with cache, please report it to Rescue Node maintainers")
 		}
 
-		pr.logCredentialSharing(authInfo, rpInfo, nil)
+		pr.logCredentialSharing(authInfo, rpInfo, validatorInfo)
 		if rpInfo == nil {
 			// Solo validators can do whatever they want in register_validator.
-			// The endpoint requires a signature, which the BN will validate, so
-			// we know for sure that the downstream user has custody of the BLS keys.
+			// We validated the signature above, so we know for sure that they chose
+			// this fee recipient, even if it's someone else who sent it to us.
 
 			// The only thing to do is record some metrics
 
@@ -333,9 +365,12 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 			continue
 		}
 
-		if strings.EqualFold(pr.EL.REthAddress().String(), validator.Message.FeeRecipient) {
+		if authInfo.nodeAddr == rpInfo.NodeAddress && strings.EqualFold(pr.EL.REthAddress().String(), validator.Message.FeeRecipient) {
 			// rETH address is a 'safe' default fee recipient, and should be allowed.
 			// However, it does indicate a misconfigured node, so log it.
+			//
+			// As with prepare_beacon_proposer, only allow it if they logged in as the validator's node. Otherwise,
+			// they could give away someone else's fees, if that node was ever misconfigured.
 			pr.m.Counter("register_validator_reth_fee_recipient").Inc()
 			pr.Logger.Warn("register_validator called with rETH fee recipient",
 				zap.String("expected", rpInfo.ExpectedFeeRecipient.String()),
@@ -422,6 +457,17 @@ func (pr *ProxyRouter) authenticate(r *http.Request) (gbp.AuthenticationStatus, 
 		}
 		pr.m.Counter("auth_ok_solo").Inc()
 	}
+
+	if !allowedEndpoints.contains(r) {
+		pr.m.Counter("endpoint_not_allowed").Inc()
+		pr.Logger.Warn("Refusing to proxy endpoint", zap.String("method", r.Method), zap.String("path", r.URL.Path))
+		return gbp.NotFound, nil, fmt.Errorf("endpoint is not supported by Rescue Node")
+	}
+
+	// Drop anything that the guards would miss
+	r.Header.Del(builderURLHeader)
+	r.URL.RawQuery = removeFeeRecipient(r.URL.RawQuery)
+
 	pr.Logger.Debug("Proxying Guarded URI", zap.String("uri", r.RequestURI))
 	// Add the node address to the request context
 	ctx := context.WithValue(r.Context(), prContextNodeAddrKey, ac.Credential.NodeId)
@@ -430,7 +476,7 @@ func (pr *ProxyRouter) authenticate(r *http.Request) (gbp.AuthenticationStatus, 
 	return gbp.Allowed, ctx, nil
 }
 
-func (pr *ProxyRouter) grpcAuthenticate(md metadata.MD) (gbp.AuthenticationStatus, context.Context, error) {
+func (pr *ProxyRouter) grpcAuthenticate(ctx context.Context, method string, md metadata.MD) (gbp.AuthenticationStatus, context.Context, error) {
 	val, exists := md["rprnauth"]
 	if !exists || len(val) < 1 {
 		pr.gm.Counter("auth_header_missing").Inc()
@@ -462,7 +508,16 @@ func (pr *ProxyRouter) grpcAuthenticate(md metadata.MD) (gbp.AuthenticationStatu
 		pr.gm.Counter("auth_ok_solo").Inc()
 	}
 
-	ctx := context.WithValue(context.Background(), prContextNodeAddrKey, ac.Credential.NodeId)
+	if !allowedMethods.contains(method) {
+		pr.gm.Counter("method_not_allowed").Inc()
+		pr.Logger.Warn("Refusing to proxy gRPC method", zap.String("method", method))
+		return gbp.NotFound, nil, fmt.Errorf("method is not supported by Rescue Node")
+	}
+
+	// Drop anything that the guards would miss
+	md.Delete(builderURLHeader)
+
+	ctx = context.WithValue(ctx, prContextNodeAddrKey, ac.Credential.NodeId)
 	ctx = context.WithValue(ctx, prContextOperatorTypeKey, ac.Credential.OperatorType)
 	return gbp.Allowed, ctx, nil
 }

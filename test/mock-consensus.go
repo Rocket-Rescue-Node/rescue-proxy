@@ -18,6 +18,10 @@ import (
 type MockConsensusLayer struct {
 	validators map[string]*apiv1.Validator
 	Indices    map[rptypes.ValidatorPubkey]string
+	Keys       map[rptypes.ValidatorPubkey]*Key
+
+	// If set, validator lookups fail with this error
+	LookupErr error
 }
 
 func NewMockConsensusLayer(numValidators int, seed string) *MockConsensusLayer {
@@ -30,9 +34,11 @@ func NewMockConsensusLayer(numValidators int, seed string) *MockConsensusLayer {
 	out := new(MockConsensusLayer)
 	out.validators = make(map[string]*apiv1.Validator, numValidators)
 	out.Indices = make(map[rptypes.ValidatorPubkey]string)
+	out.Keys = make(map[rptypes.ValidatorPubkey]*Key)
 
 	for i := 0; i < numValidators; i++ {
-		pubkey := randPubkey(gen)
+		key := randKey(gen)
+		pubkey := key.Pubkey
 		idx := 100 + i
 		balance := phase0.Gwei(gen.Int63())
 		out.validators[fmt.Sprint(idx)] = &apiv1.Validator{
@@ -48,13 +54,15 @@ func NewMockConsensusLayer(numValidators int, seed string) *MockConsensusLayer {
 		}
 
 		out.Indices[pubkey] = fmt.Sprint(idx)
+		out.Keys[pubkey] = key
 	}
 
 	return out
 }
 
 func (m *MockConsensusLayer) AddExecutionValidators(e *MockExecutionLayer, seed string) {
-	hash := md5.Sum([]byte(seed))
+	// Don't share a seed with either layer, or this would generate the same keys
+	hash := md5.Sum([]byte("vaults " + seed))
 	// Use the low 8 bytes as the seed for rand
 	seedInt := binary.LittleEndian.Uint64(hash[len(hash)-8:])
 	chaos := rand.NewSource(int64(seedInt))
@@ -64,18 +72,22 @@ func (m *MockConsensusLayer) AddExecutionValidators(e *MockExecutionLayer, seed 
 	for pubkey := range e.VMap {
 		idx := 100 + i
 		balance := phase0.Gwei(gen.Int63())
+		withdrawalCreds := randELCredentials(gen)
+		contract := e.Contracts[pubkey]
+		copy(withdrawalCreds[12:], contract[:])
 		m.validators[fmt.Sprint(idx)] = &apiv1.Validator{
 			Index:   phase0.ValidatorIndex(idx),
 			Balance: balance,
 			Status:  randValidatorState(gen),
 			Validator: &phase0.Validator{
 				PublicKey:             phase0.BLSPubKey(pubkey),
-				WithdrawalCredentials: randELCredentials(gen),
+				WithdrawalCredentials: withdrawalCreds,
 				EffectiveBalance:      balance,
 				Slashed:               gen.Int63n(10) == 0,
 			},
 		}
 		m.Indices[pubkey] = fmt.Sprint(idx)
+		m.Keys[pubkey] = e.Keys[pubkey]
 		i++
 	}
 
@@ -86,7 +98,9 @@ func (m *MockConsensusLayer) AddExecutionValidators(e *MockExecutionLayer, seed 
 		withdrawalCreds := [32]byte{}
 		withdrawalCreds[0] = 0x01
 		copy(withdrawalCreds[12:], vault[:])
-		pubkey := randPubkey(gen)
+		key := randKey(gen)
+		pubkey := key.Pubkey
+		m.Keys[pubkey] = key
 		m.validators[fmt.Sprint(idx)] = &apiv1.Validator{
 			Index:   phase0.ValidatorIndex(idx),
 			Balance: balance,
@@ -103,6 +117,10 @@ func (m *MockConsensusLayer) AddExecutionValidators(e *MockExecutionLayer, seed 
 }
 
 func (m *MockConsensusLayer) GetValidatorInfo(idx []string) (map[string]*consensuslayer.ValidatorInfo, error) {
+	if m.LookupErr != nil {
+		return nil, m.LookupErr
+	}
+
 	out := make(map[string]*consensuslayer.ValidatorInfo)
 	for _, k := range idx {
 		v, ok := m.validators[k]
@@ -123,6 +141,30 @@ func (m *MockConsensusLayer) GetValidatorInfo(idx []string) (map[string]*consens
 	}
 
 	return out, nil
+}
+
+func (m *MockConsensusLayer) GetValidatorInfoByPubkey(pubkeys []rptypes.ValidatorPubkey) (map[rptypes.ValidatorPubkey]*consensuslayer.ValidatorInfo, error) {
+	indices := make([]string, 0, len(pubkeys))
+	for _, pubkey := range pubkeys {
+		if index, ok := m.Indices[pubkey]; ok {
+			indices = append(indices, index)
+		}
+	}
+
+	infos, err := m.GetValidatorInfo(indices)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make(map[rptypes.ValidatorPubkey]*consensuslayer.ValidatorInfo, len(infos))
+	for _, info := range infos {
+		out[info.Pubkey] = info
+	}
+	return out, nil
+}
+
+func (m *MockConsensusLayer) BuilderDomain() phase0.Domain {
+	return phase0.Domain{0x00, 0x00, 0x00, 0x01, 0xaa, 0xbb, 0xcc}
 }
 
 func (m *MockConsensusLayer) GetValidators() ([]*apiv1.Validator, error) {

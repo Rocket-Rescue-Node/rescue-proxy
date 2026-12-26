@@ -8,8 +8,8 @@ github.com/ProjectZKM/Ziren/crates/go-runtime/zkvm_runtime v0.0.0-20251001021608
 github.com/ProjectZKM/Ziren/crates/go-runtime/zkvm_runtime v0.0.0-20251001021608-1fe7b43fc4d6/go.mod h1:ioLG6R+5bUSO1oeGSDxOV3FADARuMoytZCSX6MEMQkI=
 github.com/Rocket-Rescue-Node/credentials v0.0.0-20261226050112-4b19b8dd17a0 h1:umfBxw329r6k9ZnfINMeO5pyk+kj58n3CAwrrPcYaXQ=
 github.com/Rocket-Rescue-Node/credentials v0.0.0-20261226050112-4b19b8dd17a0/go.mod h1:C6LdQa4SEtOoTTMT+sB278LJfNsF7f9ZDhVvi685oPQ=
-github.com/Rocket-Rescue-Node/guarded-beacon-proxy v0.2.2-0.20261226043802-e8c94cb69491 h1:4mWN/g3xX+qcJsynSo1gp13YlR/5Ru/cCbrzTjzncTo=
-github.com/Rocket-Rescue-Node/guarded-beacon-proxy v0.2.2-0.20261226043802-e8c94cb69491/go.mod h1:vBh1lOuPHhxbIom1jA8oqLAWWXt+ebr1xXuW9H1565U=
+github.com/Rocket-Rescue-Node/guarded-beacon-proxy v0.2.2-0.20261226183802-56462c65bc86 h1:SQNgZlR+MqCIsiaquSZ1cmkYe0a2xXxBGp7sB3JYuRg=
+github.com/Rocket-Rescue-Node/guarded-beacon-proxy v0.2.2-0.20261226183802-56462c65bc86/go.mod h1:vBh1lOuPHhxbIom1jA8oqLAWWXt+ebr1xXuW9H1565U=
 github.com/VictoriaMetrics/fastcache v1.13.0 h1:AW4mheMR5Vd9FkAPUv+NH6Nhw+fmbTMGMsNAoA/+4G0=
 github.com/VictoriaMetrics/fastcache v1.13.0/go.mod h1:hHXhl4DA2fTL2HTZDJFXWgW0LNjo6B+4aj2Wmng3TjU=
 github.com/allegro/bigcache/v3 v3.1.0 h1:H2Vp8VOvxcrB91o86fUSVJFqeuz8kpyyB02eH3bSzwk=
