@@ -454,6 +454,10 @@ func (pr *ProxyRouter) authenticate(r *http.Request) (gbp.AuthenticationStatus, 
 		return gbp.NotFound, nil, fmt.Errorf("endpoint is not supported by Rescue Node")
 	}
 
+	// Drop anything that the guards would miss
+	r.Header.Del(builderURLHeader)
+	r.URL.RawQuery = removeFeeRecipient(r.URL.RawQuery)
+
 	pr.Logger.Debug("Proxying Guarded URI", zap.String("uri", r.RequestURI))
 	// Add the node address to the request context
 	ctx := context.WithValue(r.Context(), prContextNodeAddrKey, ac.Credential.NodeId)
@@ -499,6 +503,9 @@ func (pr *ProxyRouter) grpcAuthenticate(ctx context.Context, method string, md m
 		pr.Logger.Warn("Refusing to proxy gRPC method", zap.String("method", method))
 		return gbp.NotFound, nil, fmt.Errorf("method is not supported by Rescue Node")
 	}
+
+	// Drop anything that the guards would miss
+	md.Delete(builderURLHeader)
 
 	ctx = context.WithValue(ctx, prContextNodeAddrKey, ac.Credential.NodeId)
 	ctx = context.WithValue(ctx, prContextOperatorTypeKey, ac.Credential.OperatorType)

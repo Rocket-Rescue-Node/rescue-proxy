@@ -33,13 +33,16 @@ import (
 )
 
 type routerTest struct {
-	ctx   context.Context
-	pr    *ProxyRouter
-	start func()
+	ctx    context.Context
+	pr     *ProxyRouter
+	beacon *mockBeaconHandler
+	start  func()
 }
 
 type mockBeaconHandler struct {
 	t *testing.T
+	// The last request that was proxied
+	last *http.Request
 }
 
 const responseString = "curiouser and curiouser"
@@ -49,6 +52,7 @@ const grpcMethod = "/ethereum.eth.v1alpha1.Node/GetHealth"
 
 func (m *mockBeaconHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.t.Log("handling ", r.URL)
+	m.last = r
 	w.WriteHeader(200)
 	_, _ = fmt.Fprintln(w, responseString)
 }
@@ -63,12 +67,13 @@ func setup(t *testing.T, errs chan error) routerTest {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)
 
-	beacon := httptest.NewServer(&mockBeaconHandler{
+	beacon := &mockBeaconHandler{
 		t: t,
-	})
-	t.Cleanup(beacon.Close)
+	}
+	beaconServer := httptest.NewServer(beacon)
+	t.Cleanup(beaconServer.Close)
 
-	beaconURL, err := url.Parse(beacon.URL)
+	beaconURL, err := url.Parse(beaconServer.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,8 +99,9 @@ func setup(t *testing.T, errs chan error) routerTest {
 	}
 	pr.Init()
 	return routerTest{
-		ctx: ctx,
-		pr:  pr,
+		ctx:    ctx,
+		pr:     pr,
+		beacon: beacon,
 		start: func() {
 			errs <- pr.Serve(httpListener, nil)
 		},
@@ -1249,6 +1255,70 @@ func TestRouterEndpoints(t *testing.T) {
 	// Logging in comes first
 	if code, body := rt.request(t, username, "", http.MethodPost, "/lighthouse/finalize", "{}"); code != http.StatusUnauthorized {
 		t.Fatal("unexpected response", code, body)
+	}
+}
+
+func TestRouterQueryFeeRecipient(t *testing.T) {
+	errs := make(chan error)
+	rt := setup(t, errs)
+	go rt.start()
+
+	// These have to reach the beacon node exactly as they were sent
+	const others = "randao_reveal=0xAb&graffiti=0x12%2C&builder_selection=a,b&skip_randao_verification"
+	username, pw := rt.validAuth(t, false)
+	for query, expected := range map[string]string{
+		"":                   "",
+		others:               others,
+		"fee_recipient=0x12": "",
+		others + "&fee_recipient=0x12&strict_fee_recipient_check=true":           others,
+		"fee_recipient=0x12&" + others + "&fee_recipient=0x34":                   others,
+		"fee%5Frecipient=0x12&%66ee_recipient=0x12&" + others:                    others,
+		"[fee_recipient]=0x12&fee_recipient[]=0x12&" + others:                    others,
+		others + "&%5Bfee_recipient%5D=0x12&fee_recipient%5B0%5D=0x12":           others,
+		"fee_recipient=0x%zz&fee_recipient%zz=0x12&Fee_Recipient=0x12&" + others: others,
+	} {
+		code, body := rt.request(t, username, pw, http.MethodGet, "/eth/v3/validator/blocks/123?"+query, "")
+		if code != http.StatusOK {
+			t.Fatal("unexpected response", code, body)
+		}
+		if got := rt.beacon.last.URL.RawQuery; got != expected {
+			t.Fatalf("beacon node got query %q for %q, expected %q", got, query, expected)
+		}
+	}
+}
+
+func TestRouterBuilderURL(t *testing.T) {
+	errs := make(chan error)
+	rt := setup(t, errs)
+	go rt.start()
+
+	username, pw := rt.validAuth(t, false)
+	req, err := http.NewRequest(http.MethodPost, "http://"+rt.pr.Addr+"/eth/v2/beacon/blocks", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth(username, pw)
+	req.Header.Set("Eth-Consensus-Version", "gloas")
+	req.Header.Add("Eth-Builder-Url", "http://127.0.0.1")
+	req.Header.Add("eth-builder-url", "http://127.0.0.1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	header := rt.beacon.last.Header
+	if resp.StatusCode != http.StatusOK || header.Get("Eth-Consensus-Version") != "gloas" || header.Values("Eth-Builder-Url") != nil {
+		t.Fatal("unexpected response or headers", resp.StatusCode, header)
+	}
+
+	// The same goes for gRPC, where it's metadata
+	md := metadata.Pairs("rprnauth", username+":"+pw, "Eth-Builder-Url", "http://127.0.0.1", "other", "1")
+	authStatus, _, err := rt.pr.grpcAuthenticate(rt.ctx, "/ethereum.eth.v1alpha1.BeaconNodeValidator/ProposeBeaconBlock", md)
+	if err != nil || authStatus != gbp.Allowed {
+		t.Fatal("unexpected status", authStatus, err)
+	}
+	if md.Get("Eth-Builder-Url") != nil || len(md.Get("other")) != 1 {
+		t.Fatal("unexpected metadata", md)
 	}
 }
 
