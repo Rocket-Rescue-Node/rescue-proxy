@@ -462,7 +462,7 @@ func (pr *ProxyRouter) authenticate(r *http.Request) (gbp.AuthenticationStatus, 
 	return gbp.Allowed, ctx, nil
 }
 
-func (pr *ProxyRouter) grpcAuthenticate(md metadata.MD) (gbp.AuthenticationStatus, context.Context, error) {
+func (pr *ProxyRouter) grpcAuthenticate(ctx context.Context, method string, md metadata.MD) (gbp.AuthenticationStatus, context.Context, error) {
 	val, exists := md["rprnauth"]
 	if !exists || len(val) < 1 {
 		pr.gm.Counter("auth_header_missing").Inc()
@@ -494,7 +494,13 @@ func (pr *ProxyRouter) grpcAuthenticate(md metadata.MD) (gbp.AuthenticationStatu
 		pr.gm.Counter("auth_ok_solo").Inc()
 	}
 
-	ctx := context.WithValue(context.Background(), prContextNodeAddrKey, ac.Credential.NodeId)
+	if !allowedMethods.contains(method) {
+		pr.gm.Counter("method_not_allowed").Inc()
+		pr.Logger.Warn("Refusing to proxy gRPC method", zap.String("method", method))
+		return gbp.NotFound, nil, fmt.Errorf("method is not supported by Rescue Node")
+	}
+
+	ctx = context.WithValue(ctx, prContextNodeAddrKey, ac.Credential.NodeId)
 	ctx = context.WithValue(ctx, prContextOperatorTypeKey, ac.Credential.OperatorType)
 	return gbp.Allowed, ctx, nil
 }

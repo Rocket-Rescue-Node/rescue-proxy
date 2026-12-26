@@ -44,6 +44,9 @@ type mockBeaconHandler struct {
 
 const responseString = "curiouser and curiouser"
 
+// grpcMethod is a gRPC method that users may call
+const grpcMethod = "/ethereum.eth.v1alpha1.Node/GetHealth"
+
 func (m *mockBeaconHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.t.Log("handling ", r.URL)
 	w.WriteHeader(200)
@@ -1249,6 +1252,40 @@ func TestRouterEndpoints(t *testing.T) {
 	}
 }
 
+func TestRouterGRPCMethods(t *testing.T) {
+	rt := setup(t, make(chan error))
+	username, pw := rt.validAuth(t, false)
+
+	for method, expected := range map[string]gbp.AuthenticationStatus{
+		grpcMethod: gbp.Allowed,
+		"/ethereum.eth.v1alpha1.BeaconChain/GetValidatorPerformance":                 gbp.Allowed,
+		"/ethereum.eth.v1alpha1.BeaconNodeValidator/ProposeBeaconBlock":              gbp.Allowed,
+		"/ethereum.eth.v1alpha1.BeaconNodeValidator/PrepareBeaconProposer":           gbp.Allowed,
+		"/ethereum.eth.v1alpha1.BeaconNodeValidator/SubmitValidatorRegistrations":    gbp.Allowed,
+		"/ethereum.eth.v1alpha1.Node/GetHost":                                        gbp.NotFound,
+		"/ethereum.eth.v1alpha1.Node/ListPeers":                                      gbp.NotFound,
+		"/ethereum.eth.v1alpha1.Node/GetETH1ConnectionStatus":                        gbp.NotFound,
+		"/ethereum.eth.v1alpha1.BeaconNodeValidator/SubmitBuilderPreferences":        gbp.NotFound,
+		"/ethereum.eth.v1alpha1.BeaconNodeValidator/SubmitSignedProposerPreferences": gbp.NotFound,
+		"/ethereum.eth.v1alpha1.Node/gethealth":                                      gbp.NotFound,
+		"/ethereum.eth.v1alpha1.Node/GetHealth/":                                     gbp.NotFound,
+		"/ethereum.eth.v1alpha1.Debug/GetHealth":                                     gbp.NotFound,
+		"":                                                                           gbp.NotFound,
+	} {
+		md := metadata.Pairs("rprnauth", username+":"+pw)
+		authStatus, _, err := rt.pr.grpcAuthenticate(rt.ctx, method, md)
+		if authStatus != expected || (err == nil) != (expected == gbp.Allowed) {
+			t.Fatal("unexpected status for", method, authStatus, err)
+		}
+
+		// Whether a method is allowed is only for users to know
+		authStatus, _, _ = rt.pr.grpcAuthenticate(rt.ctx, method, metadata.MD{})
+		if authStatus != gbp.Unauthorized {
+			t.Fatal("unexpected status without a login for", method, authStatus)
+		}
+	}
+}
+
 func TestRouterGRPCAuth(t *testing.T) {
 	errs := make(chan error)
 	rt := setup(t, errs)
@@ -1260,7 +1297,7 @@ func TestRouterGRPCAuth(t *testing.T) {
 		"rprnauth": fmt.Sprintf("%s:%s", username, pw),
 	})
 
-	authStatus, ctx, err := rt.pr.grpcAuthenticate(md)
+	authStatus, ctx, err := rt.pr.grpcAuthenticate(rt.ctx, grpcMethod, md)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1300,7 +1337,7 @@ func TestRouterGRPCAuthSolo(t *testing.T) {
 		"rprnauth": fmt.Sprintf("%s:%s", username, pw),
 	})
 
-	authStatus, ctx, err := rt.pr.grpcAuthenticate(md)
+	authStatus, ctx, err := rt.pr.grpcAuthenticate(rt.ctx, grpcMethod, md)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1337,7 +1374,7 @@ func TestRouterGRPCAuthMissing(t *testing.T) {
 
 	md := metadata.New(map[string]string{})
 
-	authStatus, _, err := rt.pr.grpcAuthenticate(md)
+	authStatus, _, err := rt.pr.grpcAuthenticate(rt.ctx, grpcMethod, md)
 	if err == nil || err.Error() != "headers missing" {
 		t.Fatal("expected error about missing headers", err)
 	}
@@ -1358,7 +1395,7 @@ func TestRouterGRPCAuthMissingColon(t *testing.T) {
 		"rprnauth": "we're all mad here",
 	})
 
-	authStatus, _, err := rt.pr.grpcAuthenticate(md)
+	authStatus, _, err := rt.pr.grpcAuthenticate(rt.ctx, grpcMethod, md)
 	if err == nil || err.Error() != "headers invalid" {
 		t.Fatal("expected error about invalid headers", err)
 	}
@@ -1380,7 +1417,7 @@ func TestRouterGRPCAuthMalformed(t *testing.T) {
 		"rprnauth": fmt.Sprintf("%s:%s", username, strings.ToLower(pw)),
 	})
 
-	authStatus, _, err := rt.pr.grpcAuthenticate(md)
+	authStatus, _, err := rt.pr.grpcAuthenticate(rt.ctx, grpcMethod, md)
 	if err == nil || !strings.HasPrefix(err.Error(), "authentication failed, malformed credentials") {
 		t.Fatal("expected error about malformed headers", err)
 	}
@@ -1403,7 +1440,7 @@ func TestRouterGRPCAuthSoloBackoff(t *testing.T) {
 		"rprnauth": fmt.Sprintf("%s:%s", username, pw),
 	})
 
-	authStatus, _, err := rt.pr.grpcAuthenticate(md)
+	authStatus, _, err := rt.pr.grpcAuthenticate(rt.ctx, grpcMethod, md)
 	if err == nil || !strings.HasPrefix(err.Error(), "solo validator support was manually disabled") {
 		t.Fatal("expected error about backoff", err)
 	}

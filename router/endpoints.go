@@ -72,6 +72,85 @@ var allowedEndpoints = newEndpoints(
 	"POST /prysm/validators/performance",                        // Prysm, to log its epoch summaries. Not in the spec.
 )
 
+// allowedMethods are the only gRPC methods which are proxied, for the same reason. Only Prysm uses gRPC.
+//
+// Some of Prysm's Node methods return the beacon node's IP address, which mustn't be public. As above, these can't
+// be allowed until they are guarded:
+//   - SubmitSignedProposerPreferences sets the fee recipient, like PrepareBeaconProposer
+//   - SubmitBuilderPreferences makes the beacon node send requests to URLs in the message. Once Gloas is active,
+//     GetBeaconBlock does too, if the message has a builder_config.
+var allowedMethods = newMethods(
+	"BeaconChain/GetChainHead",
+	"BeaconChain/GetValidatorPerformance",
+	"BeaconChain/ListValidatorBalances",
+	"BeaconChain/ListValidators",
+
+	"BeaconNodeValidator/AggregatedSigAndAggregationBits",
+	"BeaconNodeValidator/AssignValidatorToSubnet",
+	"BeaconNodeValidator/CheckDoppelGanger",
+	"BeaconNodeValidator/DomainData",
+	"BeaconNodeValidator/GetAttestationData",
+	"BeaconNodeValidator/GetAttesterDuties",
+	"BeaconNodeValidator/GetBeaconBlock",
+	"BeaconNodeValidator/GetDuties",
+	"BeaconNodeValidator/GetDutiesV2",
+	"BeaconNodeValidator/GetExecutionPayloadEnvelope",
+	"BeaconNodeValidator/GetExecutionPayloadEnvelopeV2",
+	"BeaconNodeValidator/GetFeeRecipientByPubKey",
+	"BeaconNodeValidator/GetProposerDutiesV2",
+	"BeaconNodeValidator/GetPTCDuties",
+	"BeaconNodeValidator/GetSyncCommitteeContribution",
+	"BeaconNodeValidator/GetSyncCommitteeDuties",
+	"BeaconNodeValidator/GetSyncMessageBlockRoot",
+	"BeaconNodeValidator/GetSyncSubcommitteeIndex",
+	"BeaconNodeValidator/MultipleValidatorStatus",
+	"BeaconNodeValidator/PayloadAttestationData",
+	"BeaconNodeValidator/PrepareBeaconProposer", // guarded
+	"BeaconNodeValidator/ProposeAttestation",
+	"BeaconNodeValidator/ProposeAttestationElectra",
+	"BeaconNodeValidator/ProposeBeaconBlock",
+	"BeaconNodeValidator/ProposeExit",
+	"BeaconNodeValidator/PublishExecutionPayloadEnvelope",
+	"BeaconNodeValidator/PublishExecutionPayloadEnvelopeV2",
+	"BeaconNodeValidator/StreamBlocksAltair",
+	"BeaconNodeValidator/StreamExecutionPayloadAvailable",
+	"BeaconNodeValidator/StreamSlots",
+	"BeaconNodeValidator/SubmitAggregateSelectionProof",
+	"BeaconNodeValidator/SubmitAggregateSelectionProofElectra",
+	"BeaconNodeValidator/SubmitPayloadAttestation",
+	"BeaconNodeValidator/SubmitSignedAggregateSelectionProof",
+	"BeaconNodeValidator/SubmitSignedAggregateSelectionProofElectra",
+	"BeaconNodeValidator/SubmitSignedContributionAndProof",
+	"BeaconNodeValidator/SubmitSyncMessage",
+	"BeaconNodeValidator/SubmitValidatorRegistrations", // guarded
+	"BeaconNodeValidator/SubscribeCommitteeSubnets",
+	"BeaconNodeValidator/ValidatorIndex",
+	"BeaconNodeValidator/ValidatorStatus",
+	"BeaconNodeValidator/WaitForActivation",
+	"BeaconNodeValidator/WaitForChainStart",
+
+	"Node/GetGenesis",
+	"Node/GetHealth",
+	"Node/GetSyncStatus",
+	"Node/GetVersion",
+)
+
+// methods is a set of full gRPC method names
+type methods map[string]struct{}
+
+func newMethods(names ...string) methods {
+	out := make(methods, len(names))
+	for _, name := range names {
+		out["/ethereum.eth.v1alpha1."+name] = struct{}{}
+	}
+	return out
+}
+
+func (m methods) contains(method string) bool {
+	_, ok := m[method]
+	return ok
+}
+
 // endpoints maps HTTP methods to patterns that match entire paths
 type endpoints map[string][]*regexp.Regexp
 
