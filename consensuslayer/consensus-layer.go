@@ -102,7 +102,10 @@ func (c *CachingConsensusLayer) Init(ctx context.Context) error {
 		c.logger.Debug("Fetched slots per epoch", zap.Uint64("slots", c.slotsPerEpoch))
 	}
 
-	c.builderDomain, err = c.computeBuilderDomain(speCtx)
+	// Don't reuse the last context, as it may have timed out
+	genesisCtx, genesisCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer genesisCancel()
+	c.builderDomain, err = c.computeBuilderDomain(genesisCtx)
 	if err != nil {
 		return fmt.Errorf("couldn't compute the builder domain: %w", err)
 	}
