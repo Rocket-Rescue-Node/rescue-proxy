@@ -1124,13 +1124,46 @@ func TestRouterRVLookupError(t *testing.T) {
 	go rt.start()
 
 	// This would be allowed otherwise
+	const feeRecipient = "0xabcf8e0d4e9587369b2301d0790347320302cc09"
 	solo, _ := rt.soloValidator(t)
-	registration := rt.registration(t, solo, solo, "0xabcf8e0d4e9587369b2301d0790347320302cc09")
+	registration := rt.registration(t, solo, solo, feeRecipient)
 
 	username, pw := rt.validAuth(t, false)
 	code, body := rt.request(t, username, pw, http.MethodPost, "/eth/v1/validator/register_validator", "["+registration+"]")
 	if code != http.StatusInternalServerError {
 		t.Fatal("unexpected response", code, body)
+	}
+
+	// Junk should be refused before we look up any validators
+	junk := registrationJSON(solo, feeRecipient, "0x"+strings.Repeat("1b", 96))
+	code, body = rt.request(t, username, pw, http.MethodPost, "/eth/v1/validator/register_validator", "["+registration+","+junk+"]")
+	if code != http.StatusBadRequest {
+		t.Fatal("unexpected response", code, body)
+	}
+}
+
+func TestRouterRVDisconnected(t *testing.T) {
+	rt := setup(t, make(chan error))
+	solo, withdrawalAddress := rt.soloValidator(t)
+
+	var registrations gbp.RegisterValidatorRequest
+	body := "[" + rt.registration(t, solo, solo, withdrawalAddress.String()) + "]"
+	if err := json.Unmarshal([]byte(body), &registrations); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.WithValue(rt.ctx, prContextNodeAddrKey, withdrawalAddress.Bytes())
+	ctx = context.WithValue(ctx, prContextOperatorTypeKey, pb.OperatorType_OT_SOLO)
+	authStatus, err := rt.pr.registerValidatorGuard(registrations, ctx)
+	if err != nil || authStatus != gbp.Allowed {
+		t.Fatal("unexpected status", authStatus, err)
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	authStatus, err = rt.pr.registerValidatorGuard(registrations, ctx)
+	if !errors.Is(err, context.Canceled) || authStatus == gbp.Allowed {
+		t.Fatal("unexpected status", authStatus, err)
 	}
 }
 

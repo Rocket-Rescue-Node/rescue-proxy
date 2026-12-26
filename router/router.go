@@ -297,12 +297,26 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 
 	pubkeys := make([]rptypes.ValidatorPubkey, 0, len(validators))
 	for _, validator := range validators {
+		// Checking a lot of signatures takes a while, so stop if the client has gone away
+		if err := ctx.Err(); err != nil {
+			return gbp.InternalError, err
+		}
+
 		pubkeyStr := strings.TrimPrefix(validator.Message.Pubkey, "0x")
 
 		pubkey, err := rptypes.HexToValidatorPubkey(pubkeyStr)
 		if err != nil {
 			pr.Logger.Warn("Malformed pubkey in register_validator_request", zap.Error(err), zap.String("pubkey", pubkeyStr))
 			return gbp.BadRequest, fmt.Errorf("error parsing pubkey from request body: %v", err)
+		}
+
+		// The signature proves that the user has custody of the validator, whichever node they logged in as.
+		// We have to check it, because not every BN does before it updates the validator's fee recipient.
+		// Do so before looking anything up, so that junk doesn't reach the BN.
+		if err := verifyRegistration(validator, pr.CL.BuilderDomain()); err != nil {
+			pr.m.Counter("register_validator_invalid_signature").Inc()
+			pr.Logger.Warn("Invalid signature in register_validator request", zap.Error(err), zap.String("pubkey", pubkey.String()))
+			return gbp.BadRequest, fmt.Errorf("error verifying registration for pubkey %s: %w", pubkey.String(), err)
 		}
 		pubkeys = append(pubkeys, pubkey)
 	}
@@ -316,14 +330,6 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 
 	for i, validator := range validators {
 		pubkey := pubkeys[i]
-
-		// The signature proves that the user has custody of the validator, whichever node they logged in as.
-		// We have to check it, because not every BN does before it updates the validator's fee recipient.
-		if err := verifyRegistration(validator, pr.CL.BuilderDomain()); err != nil {
-			pr.m.Counter("register_validator_invalid_signature").Inc()
-			pr.Logger.Warn("Invalid signature in register_validator request", zap.Error(err), zap.String("pubkey", pubkey.String()))
-			return gbp.BadRequest, fmt.Errorf("error verifying registration for pubkey %s: %w", pubkey.String(), err)
-		}
 
 		validatorInfo, found := validatorMap[pubkey]
 		if !found {

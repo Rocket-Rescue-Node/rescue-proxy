@@ -60,10 +60,12 @@ func TestVerifyRegistration(t *testing.T) {
 	}
 
 	for name, modify := range map[string]func(*jsontypes.SignedValidatorRegistration){
-		"FeeRecipient":   func(r *jsontypes.SignedValidatorRegistration) { r.Message.FeeRecipient = "0x01" },
-		"GasLimit":       func(r *jsontypes.SignedValidatorRegistration) { r.Message.GasLimit = "-1" },
-		"EmptySignature": func(r *jsontypes.SignedValidatorRegistration) { r.Signature = "" },
-		"ShortSignature": func(r *jsontypes.SignedValidatorRegistration) { r.Signature = "0x00" },
+		"FeeRecipient": func(r *jsontypes.SignedValidatorRegistration) { r.Message.FeeRecipient = "0x01" },
+		// Truncating this gives the address that was signed
+		"LongFeeRecipient": func(r *jsontypes.SignedValidatorRegistration) { r.Message.FeeRecipient += "00" },
+		"GasLimit":         func(r *jsontypes.SignedValidatorRegistration) { r.Message.GasLimit = "-1" },
+		"EmptySignature":   func(r *jsontypes.SignedValidatorRegistration) { r.Signature = "" },
+		"ShortSignature":   func(r *jsontypes.SignedValidatorRegistration) { r.Signature = "0x00" },
 	} {
 		t.Run("Malformed"+name, func(t *testing.T) {
 			malformed := valid

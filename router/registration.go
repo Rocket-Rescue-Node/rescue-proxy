@@ -8,15 +8,25 @@ import (
 	apiv1 "github.com/attestantio/go-eth2-client/api/v1"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	bls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381"
+	"github.com/ethereum/go-ethereum/common"
 )
 
 // The domain separation tag for every signature on the beacon chain
 var blsDST = []byte("BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_")
 
-var errInvalidSignature = errors.New("invalid signature")
+var (
+	errInvalidFeeRecipient = errors.New("invalid fee recipient")
+	errInvalidSignature    = errors.New("invalid signature")
+)
 
 // verifyRegistration returns an error unless the registration was signed by the validator it's for.
 func verifyRegistration(registration jsontypes.SignedValidatorRegistration, domain phase0.Domain) error {
+	// Converting it below would truncate or pad any other length, and the result could have a valid signature,
+	// though it isn't what gets proxied
+	if !common.IsHexAddress(registration.Message.FeeRecipient) {
+		return errInvalidFeeRecipient
+	}
+
 	// Convert to a type which can be hashed. Both have the same JSON encoding.
 	encoded, err := json.Marshal(registration)
 	if err != nil {
