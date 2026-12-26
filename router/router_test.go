@@ -982,7 +982,8 @@ func TestRouterRVRP(t *testing.T) {
 
 	}
 
-	username, pw := rt.validAuth(t, false)
+	// rETH is only allowed for a node's own validators
+	username, pw := rt.authFor(t, vMap[pubkeys[1]].NodeAddress, false)
 
 	rEth := rt.pr.EL.(*test.MockExecutionLayer).REth
 
@@ -1167,34 +1168,42 @@ func TestRouterRVDisconnected(t *testing.T) {
 	}
 }
 
-func TestRouterPBPREthOtherNode(t *testing.T) {
+func TestRouterREthOtherNode(t *testing.T) {
 	errs := make(chan error)
 	rt := setup(t, errs)
 	go rt.start()
 
-	const path = "/eth/v1/validator/prepare_beacon_proposer"
-	const body = `[{"validator_index": "%s", "fee_recipient": "%s"}]`
-
 	el := rt.pr.EL.(*test.MockExecutionLayer)
-	for pubkey, info := range el.VMap {
-		index := rt.pr.CL.(*test.MockConsensusLayer).Indices[pubkey]
-		rEth := fmt.Sprintf(body, index, el.REth.String())
-		expected := fmt.Sprintf(body, index, info.ExpectedFeeRecipient.String())
+	var pubkey rptypes.ValidatorPubkey
+	var info *executionlayer.RPInfo
+	for pubkey, info = range el.VMap {
+		break
+	}
+	owner, ownerPw := rt.authFor(t, info.NodeAddress, false)
+	other, otherPw := rt.authFor(t, common.HexToAddress("0x01"), false)
 
-		owner, ownerPw := rt.authFor(t, info.NodeAddress, false)
-		other, otherPw := rt.authFor(t, common.HexToAddress("0x01"), false)
+	for path, body := range map[string]func(feeRecipient string) string{
+		"/eth/v1/validator/prepare_beacon_proposer": func(feeRecipient string) string {
+			index := rt.pr.CL.(*test.MockConsensusLayer).Indices[pubkey]
+			return fmt.Sprintf(`[{"validator_index": "%s", "fee_recipient": "%s"}]`, index, feeRecipient)
+		},
+		// Relays publish these, so a valid signature doesn't mean that the node sent it
+		"/eth/v1/validator/register_validator": func(feeRecipient string) string {
+			return "[" + rt.registration(t, pubkey, pubkey, feeRecipient) + "]"
+		},
+	} {
+		rEth, expected := body(el.REth.String()), body(info.ExpectedFeeRecipient.String())
 
 		if code, body := rt.request(t, owner, ownerPw, http.MethodPost, path, rEth); code != http.StatusOK {
-			t.Fatal("a node should be able to use rETH", code, body)
+			t.Fatal(path, "a node should be able to use rETH", code, body)
 		}
 		if code, body := rt.request(t, other, otherPw, http.MethodPost, path, rEth); code != http.StatusConflict {
-			t.Fatal("a node shouldn't be able to give away another node's fees", code, body)
+			t.Fatal(path, "a node shouldn't be able to give away another node's fees", code, body)
 		}
 		// The right fee recipient can't hurt anyone, so operators can share a login between their nodes
 		if code, body := rt.request(t, other, otherPw, http.MethodPost, path, expected); code != http.StatusOK {
-			t.Fatal("the expected fee recipient should always be allowed", code, body)
+			t.Fatal(path, "the expected fee recipient should always be allowed", code, body)
 		}
-		break
 	}
 }
 

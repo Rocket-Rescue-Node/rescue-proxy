@@ -310,7 +310,8 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 			return gbp.BadRequest, fmt.Errorf("error parsing pubkey from request body: %v", err)
 		}
 
-		// The signature proves that the user has custody of the validator, whichever node they logged in as.
+		// The signature proves that whoever has custody of the validator chose this fee recipient. It could be
+		// someone else who is sending it to us, though, as relays publish the registrations they receive.
 		// We have to check it, because not every BN does before it updates the validator's fee recipient.
 		// Do so before looking anything up, so that junk doesn't reach the BN.
 		if err := verifyRegistration(validator, pr.CL.BuilderDomain()); err != nil {
@@ -347,8 +348,8 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 		pr.logCredentialSharing(authInfo, rpInfo, validatorInfo)
 		if rpInfo == nil {
 			// Solo validators can do whatever they want in register_validator.
-			// We validated the signature above, so we know for sure that the
-			// downstream user has custody of the BLS keys.
+			// We validated the signature above, so we know for sure that they chose
+			// this fee recipient, even if it's someone else who sent it to us.
 
 			// The only thing to do is record some metrics
 
@@ -364,9 +365,12 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 			continue
 		}
 
-		if strings.EqualFold(pr.EL.REthAddress().String(), validator.Message.FeeRecipient) {
+		if authInfo.nodeAddr == rpInfo.NodeAddress && strings.EqualFold(pr.EL.REthAddress().String(), validator.Message.FeeRecipient) {
 			// rETH address is a 'safe' default fee recipient, and should be allowed.
 			// However, it does indicate a misconfigured node, so log it.
+			//
+			// As with prepare_beacon_proposer, only allow it if they logged in as the validator's node. Otherwise,
+			// they could give away someone else's fees, if that node was ever misconfigured.
 			pr.m.Counter("register_validator_reth_fee_recipient").Inc()
 			pr.Logger.Warn("register_validator called with rETH fee recipient",
 				zap.String("expected", rpInfo.ExpectedFeeRecipient.String()),
