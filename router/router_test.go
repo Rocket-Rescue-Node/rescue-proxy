@@ -109,12 +109,17 @@ func (rt routerTest) validAuth(t *testing.T, solo bool) (string, string) {
 		t.Fatal(err)
 	}
 
+	return rt.authFor(t, common.BytesToAddress(addr), solo)
+}
+
+// authFor returns a username and password for a specific node
+func (rt routerTest) authFor(t *testing.T, addr common.Address, solo bool) (string, string) {
 	ot := pb.OperatorType_OT_ROCKETPOOL
 	if solo {
 		ot = pb.OperatorType_OT_SOLO
 	}
 
-	cred, err := rt.pr.auth.credentialManager.Create(time.Now(), addr, ot)
+	cred, err := rt.pr.auth.credentialManager.Create(time.Now(), addr.Bytes(), ot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +425,7 @@ func TestRouterPBPSolo(t *testing.T) {
 	for _, v := range valis {
 
 		// Make sure it's not a RP validator
-		info, err := rt.pr.EL.GetRPInfo(rptypes.BytesToValidatorPubkey(v.Validator.PublicKey[:]))
+		info, err := rt.pr.EL.GetRPInfo(rptypes.BytesToValidatorPubkey(v.Validator.PublicKey[:]), common.BytesToAddress(v.Validator.WithdrawalCredentials))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -550,7 +555,7 @@ func TestRouterPBPSoloBadFeeRecipient(t *testing.T) {
 	for _, v := range valis {
 
 		// Make sure it's not a RP validator
-		info, err := rt.pr.EL.GetRPInfo(rptypes.BytesToValidatorPubkey(v.Validator.PublicKey[:]))
+		info, err := rt.pr.EL.GetRPInfo(rptypes.BytesToValidatorPubkey(v.Validator.PublicKey[:]), common.BytesToAddress(v.Validator.WithdrawalCredentials))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1065,6 +1070,14 @@ func TestRouterRVInvalidSignature(t *testing.T) {
 	for rp, info = range rt.pr.EL.(*test.MockExecutionLayer).VMap {
 		break
 	}
+	// A validator which isn't on the beacon chain
+	pending := rp
+	for pending = range rt.pr.EL.(*test.MockExecutionLayer).VMap {
+		if pending != rp {
+			break
+		}
+	}
+	delete(rt.pr.CL.(*test.MockConsensusLayer).Indices, pending)
 
 	username, pw := rt.validAuth(t, false)
 	for name, registration := range map[string]string{
@@ -1072,6 +1085,8 @@ func TestRouterRVInvalidSignature(t *testing.T) {
 		"SoloOtherKey":     rt.registration(t, solo, rp, attacker),
 		"RPJunk":           registrationJSON(rp, info.ExpectedFeeRecipient.String(), junk),
 		"RPOtherKey":       rt.registration(t, rp, solo, info.ExpectedFeeRecipient.String()),
+		"PendingJunk":      registrationJSON(pending, attacker, junk),
+		"PendingOtherKey":  rt.registration(t, pending, solo, attacker),
 		"AfterAValidEntry": rt.registration(t, solo, solo, attacker) + "," + registrationJSON(rp, info.ExpectedFeeRecipient.String(), junk),
 	} {
 		code, body := rt.request(t, username, pw, http.MethodPost, path, "["+registration+"]")
@@ -1080,8 +1095,45 @@ func TestRouterRVInvalidSignature(t *testing.T) {
 		}
 	}
 
-	// Anyone may register a validator that they have custody of
-	code, body := rt.request(t, username, pw, http.MethodPost, path, "["+rt.registration(t, solo, solo, attacker)+"]")
+	// Anyone may register a validator that they have custody of, including if it's not on the beacon chain
+	for _, pubkey := range []rptypes.ValidatorPubkey{solo, pending} {
+		code, body := rt.request(t, username, pw, http.MethodPost, path, "["+rt.registration(t, pubkey, pubkey, attacker)+"]")
+		if code != http.StatusOK {
+			t.Fatal("unexpected response", code, body)
+		}
+	}
+}
+
+// A node can add any pubkey to its megapool. That mustn't affect the validator's actual owner.
+func TestRouterSquattedPubkey(t *testing.T) {
+	errs := make(chan error)
+	rt := setup(t, errs)
+	go rt.start()
+
+	pubkey, withdrawalAddress := rt.soloValidator(t)
+	attacker := common.HexToAddress("0xabcf8e0d4e9587369b2301d0790347320302cc09")
+	el := rt.pr.EL.(*test.MockExecutionLayer)
+	el.VMap[pubkey] = &executionlayer.RPInfo{ExpectedFeeRecipient: &attacker, NodeAddress: attacker}
+	el.Contracts[pubkey] = attacker
+
+	const path = "/eth/v1/validator/prepare_beacon_proposer"
+	index := rt.pr.CL.(*test.MockConsensusLayer).Indices[pubkey]
+	username, pw := rt.authFor(t, attacker, false)
+	for feeRecipient, expected := range map[common.Address]int{
+		attacker:          http.StatusForbidden,
+		el.REth:           http.StatusForbidden,
+		withdrawalAddress: http.StatusOK,
+	} {
+		code, body := rt.request(t, username, pw, http.MethodPost, path,
+			fmt.Sprintf(`[{"validator_index": "%s", "fee_recipient": "%s"}]`, index, feeRecipient.String()))
+		if code != expected {
+			t.Fatal("unexpected response for", feeRecipient, code, body)
+		}
+	}
+
+	// The validator's owner can still register it with any fee recipient
+	code, body := rt.request(t, username, pw, http.MethodPost, "/eth/v1/validator/register_validator",
+		"["+rt.registration(t, pubkey, pubkey, withdrawalAddress.String())+"]")
 	if code != http.StatusOK {
 		t.Fatal("unexpected response", code, body)
 	}

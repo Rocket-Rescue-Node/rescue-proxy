@@ -68,13 +68,16 @@ func (m *MockConsensusLayer) AddExecutionValidators(e *MockExecutionLayer, seed 
 	for pubkey := range e.VMap {
 		idx := 100 + i
 		balance := phase0.Gwei(gen.Int63())
+		withdrawalCreds := randELCredentials(gen)
+		contract := e.Contracts[pubkey]
+		copy(withdrawalCreds[12:], contract[:])
 		m.validators[fmt.Sprint(idx)] = &apiv1.Validator{
 			Index:   phase0.ValidatorIndex(idx),
 			Balance: balance,
 			Status:  randValidatorState(gen),
 			Validator: &phase0.Validator{
 				PublicKey:             phase0.BLSPubKey(pubkey),
-				WithdrawalCredentials: randELCredentials(gen),
+				WithdrawalCredentials: withdrawalCreds,
 				EffectiveBalance:      balance,
 				Slashed:               gen.Int63n(10) == 0,
 			},
@@ -129,6 +132,26 @@ func (m *MockConsensusLayer) GetValidatorInfo(idx []string) (map[string]*consens
 		}
 	}
 
+	return out, nil
+}
+
+func (m *MockConsensusLayer) GetValidatorInfoByPubkey(pubkeys []rptypes.ValidatorPubkey) (map[rptypes.ValidatorPubkey]*consensuslayer.ValidatorInfo, error) {
+	indices := make([]string, 0, len(pubkeys))
+	for _, pubkey := range pubkeys {
+		if index, ok := m.Indices[pubkey]; ok {
+			indices = append(indices, index)
+		}
+	}
+
+	infos, err := m.GetValidatorInfo(indices)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make(map[rptypes.ValidatorPubkey]*consensuslayer.ValidatorInfo, len(infos))
+	for _, info := range infos {
+		out[info.Pubkey] = info
+	}
 	return out, nil
 }
 

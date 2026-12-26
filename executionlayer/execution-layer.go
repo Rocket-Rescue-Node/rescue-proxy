@@ -26,7 +26,7 @@ type RPInfo struct {
 type ExecutionLayer interface {
 	ForEachNode(ForEachNodeClosure) error
 	ForEachOdaoNode(ForEachNodeClosure) error
-	GetRPInfo(rptypes.ValidatorPubkey) (*RPInfo, error)
+	GetRPInfo(pubkey rptypes.ValidatorPubkey, withdrawalAddress common.Address) (*RPInfo, error)
 	REthAddress() *common.Address
 	StakewiseFeeRecipient(ctx context.Context, address common.Address) (*common.Address, error)
 	ValidateEIP1271(ctx context.Context, dataHash common.Hash, signature []byte, address common.Address) (bool, error)
@@ -130,7 +130,7 @@ func (e *CachingExecutionLayer) newCache(loggerFunc func(fmt string, fields ...z
 		if nodeMinipools, ok := minipools[addr]; ok {
 			minipoolCount += len(nodeMinipools)
 			for _, minipool := range nodeMinipools {
-				err = out.addMinipoolNode(minipool, addr)
+				err = out.addMinipoolNode(validatorKey{minipool.Pubkey, minipool.Address}, addr)
 				if err != nil {
 					return fmt.Errorf("unable to add minipool node: %w", err)
 				}
@@ -141,7 +141,7 @@ func (e *CachingExecutionLayer) newCache(loggerFunc func(fmt string, fields ...z
 		if nodeMegapools, ok := megapools[addr]; ok {
 			megapoolCount += len(nodeMegapools)
 			for _, pubkey := range nodeMegapools {
-				err = out.addMegapoolNode(pubkey, addr)
+				err = out.addMegapoolNode(validatorKey{pubkey, node.MegapoolAddress}, addr)
 				if err != nil {
 					return fmt.Errorf("unable to add megapool node: %w", err)
 				}
@@ -240,10 +240,12 @@ func (e *CachingExecutionLayer) ForEachOdaoNode(closure ForEachNodeClosure) erro
 }
 
 // GetRPInfo returns the expected fee recipient and node address for a validator, or nil if the validator is not a minipool/megapool
-func (e *CachingExecutionLayer) GetRPInfo(pubkey rptypes.ValidatorPubkey) (*RPInfo, error) {
+//
+// withdrawalAddress must come from the beacon chain, as it's what proves which minipool/megapool the validator belongs to.
+func (e *CachingExecutionLayer) GetRPInfo(pubkey rptypes.ValidatorPubkey, withdrawalAddress common.Address) (*RPInfo, error) {
 	c := e.cache.Load()
 
-	validator, err := c.getMinipoolNode(pubkey)
+	validator, err := c.getMinipoolNode(validatorKey{pubkey, withdrawalAddress})
 	if err != nil {
 		_, ok := err.(*NotFoundError)
 		if !ok {

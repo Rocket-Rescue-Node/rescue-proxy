@@ -69,11 +69,6 @@ func (pr *ProxyRouter) logCredentialSharing(authInfo authInfo,
 			pr.m.Counter("credential_sharing_rp_to_solo").Inc()
 			return
 		}
-		// Solo validators on rv will not be looked up
-		if validatorInfo == nil {
-			return
-		}
-		// On pbp we will, so we can check
 		chainNodeAddress = validatorInfo.WithdrawalAddress
 	} else {
 		if operatorType == pb.OperatorType_OT_SOLO {
@@ -120,7 +115,7 @@ func (pr *ProxyRouter) readContext(ctx context.Context) (authInfo, error) {
 func (pr *ProxyRouter) rocketPoolPBPGuard(authInfo authInfo, validatorInfo *consensuslayer.ValidatorInfo, feeRecipient string) (gbp.AuthenticationStatus, error) {
 	pubkey := validatorInfo.Pubkey
 
-	rpInfo, err := pr.EL.GetRPInfo(pubkey)
+	rpInfo, err := pr.EL.GetRPInfo(pubkey, validatorInfo.WithdrawalAddress)
 	if err != nil {
 		pr.Logger.Panic("error querying cache", zap.Error(err))
 		return gbp.InternalError, fmt.Errorf("error with cache, please report it to Rescue Node maintainers")
@@ -297,6 +292,7 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 		return gbp.InternalError, nil
 	}
 
+	pubkeys := make([]rptypes.ValidatorPubkey, 0, len(validators))
 	for _, validator := range validators {
 		pubkeyStr := strings.TrimPrefix(validator.Message.Pubkey, "0x")
 
@@ -305,6 +301,18 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 			pr.Logger.Warn("Malformed pubkey in register_validator_request", zap.Error(err), zap.String("pubkey", pubkeyStr))
 			return gbp.BadRequest, fmt.Errorf("error parsing pubkey from request body: %v", err)
 		}
+		pubkeys = append(pubkeys, pubkey)
+	}
+
+	// Get the pubkey->info map
+	validatorMap, err := pr.CL.GetValidatorInfoByPubkey(pubkeys)
+	if err != nil {
+		pr.Logger.Error("Error while querying CL for validator info", zap.Error(err))
+		return gbp.InternalError, nil
+	}
+
+	for i, validator := range validators {
+		pubkey := pubkeys[i]
 
 		// The signature proves that the user has custody of the validator, whichever node they logged in as.
 		// We have to check it, because not every BN does before it updates the validator's fee recipient.
@@ -314,14 +322,20 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 			return gbp.BadRequest, fmt.Errorf("error verifying registration for pubkey %s: %w", pubkey.String(), err)
 		}
 
+		validatorInfo, found := validatorMap[pubkey]
+		if !found {
+			// The validator isn't on the beacon chain yet, so it can't propose, and has no fee recipient to check.
+			continue
+		}
+
 		// Grab the expected fee recipient for the pubkey
-		rpInfo, err := pr.EL.GetRPInfo(pubkey)
+		rpInfo, err := pr.EL.GetRPInfo(pubkey, validatorInfo.WithdrawalAddress)
 		if err != nil {
 			pr.Logger.Panic("error querying cache", zap.Error(err))
 			return gbp.InternalError, fmt.Errorf("error with cache, please report it to Rescue Node maintainers")
 		}
 
-		pr.logCredentialSharing(authInfo, rpInfo, nil)
+		pr.logCredentialSharing(authInfo, rpInfo, validatorInfo)
 		if rpInfo == nil {
 			// Solo validators can do whatever they want in register_validator.
 			// We validated the signature above, so we know for sure that the

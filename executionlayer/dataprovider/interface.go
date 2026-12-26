@@ -16,9 +16,15 @@ type NodeInfo struct {
 	MegapoolAddress common.Address
 }
 
+// Minipool is a minipool contract, and the pubkey of its validator.
+type Minipool struct {
+	Address common.Address
+	Pubkey  rptypes.ValidatorPubkey
+}
+
 type DataProvider interface {
 	GetAllNodes(opts *bind.CallOpts) (map[common.Address]*NodeInfo, error)
-	GetAllMinipools(nodeMap map[common.Address]*NodeInfo, opts *bind.CallOpts) (map[common.Address][]rptypes.ValidatorPubkey, error)
+	GetAllMinipools(nodeMap map[common.Address]*NodeInfo, opts *bind.CallOpts) (map[common.Address][]Minipool, error)
 	GetAllMegapools(nodeMap map[common.Address]*NodeInfo, opts *bind.CallOpts) (map[common.Address][]rptypes.ValidatorPubkey, error)
 	GetAllOdaoNodes(opts *bind.CallOpts) ([]common.Address, error)
 	GetREthAddress() common.Address

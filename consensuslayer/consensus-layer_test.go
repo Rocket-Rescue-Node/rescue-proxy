@@ -2,6 +2,7 @@ package consensuslayer
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Rocket-Rescue-Node/rescue-proxy/metrics"
+	rptypes "github.com/rocket-pool/smartnode/bindings/types"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -328,6 +330,103 @@ func TestErrorPaths(t *testing.T) {
 	_, err = cct.ccl.GetValidatorInfo([]string{"100", "101"})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGetValidatorInfoByPubkey(t *testing.T) {
+	const el = "b5bc96b70df0dfcc252c9ff0d1b42cb6dc0d55f8defa474dc0a5c7e0402c241e2850fea9c582e276b638b3c2c3a5ec55"
+	const bls = "aa160542c2b1b9dbf5e11ca044067526c6dfff65efba88ea483d49bdbe478ab7489f8b1a903ea22b6d30cfa57626ca9e"
+	const unknown = "a99a76ed7796f7be22d5b7e85deeb7c5677e88e511e0b337618f8c4eb61349b4bf2d153f649f7b53359fe8b94a38e44c"
+	const validator = `{"index":"%d","balance":"32005252956","status":"active_ongoing","validator":{"pubkey":"0x%s","withdrawal_credentials":"0x%s","effective_balance":"32000000000","slashed":false,"activation_eligibility_epoch":"0","activation_epoch":"0","exit_epoch":"18446744073709551615","withdrawable_epoch":"18446744073709551615"}}`
+
+	// IDs in each request to the BN
+	var requests [][]string
+	s := httptest.NewServer(&mockHandler{
+		t: t,
+		h: func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.String() != "/eth/v1/beacon/states/head/validators" {
+				panic("unhandled - " + r.URL.String())
+			}
+			var body struct {
+				IDs []string `json:"ids"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			requests = append(requests, body.IDs)
+
+			validators := make([]string, 0)
+			for _, id := range body.IDs {
+				switch strings.TrimPrefix(id, "0x") {
+				case el:
+					validators = append(validators, fmt.Sprintf(validator, 100, el, "010000000000000000000000801e880e2e9aa87b20c9cc9ebf7375adb11eac21"))
+				case bls:
+					validators = append(validators, fmt.Sprintf(validator, 101, bls, "00aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"[:64]))
+				}
+			}
+			_, _ = fmt.Fprintf(w, `{"execution_optimistic":false,"data":[%s]}`, strings.Join(validators, ","))
+		},
+	})
+	t.Cleanup(s.Close)
+
+	u, err := url.Parse(s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cct := setup(t, u)
+	err = cct.ccl.Init(cct.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cct.ccl.Deinit)
+
+	pubkeys := make([]rptypes.ValidatorPubkey, 0)
+	for _, hex := range []string{el, bls, unknown} {
+		pubkey, err := rptypes.HexToValidatorPubkey(hex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pubkeys = append(pubkeys, pubkey)
+	}
+
+	for range 2 {
+		infos, err := cct.ccl.GetValidatorInfoByPubkey(pubkeys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(infos) != 2 {
+			t.Fatal("expected 2 validators, got", len(infos))
+		}
+		info := infos[pubkeys[0]]
+		if !info.IsELWithdrawal || !strings.EqualFold(info.WithdrawalAddress.String(), "0x801e880e2e9aa87b20c9cc9ebf7375adb11eac21") {
+			t.Fatal("unexpected withdrawal address", info)
+		}
+		if infos[pubkeys[1]].IsELWithdrawal {
+			t.Fatal("0x00 validator shouldn't have a withdrawal address")
+		}
+	}
+
+	// Only the validator whose withdrawal address can't change should be cached
+	if len(requests) != 2 || len(requests[0]) != 3 || len(requests[1]) != 2 {
+		t.Fatal("unexpected requests", requests)
+	}
+
+	// It should also have been cached by its index
+	infos, err := cct.ccl.GetValidatorInfo([]string{"100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if infos["100"] == nil || infos["100"].Pubkey != pubkeys[0] || len(requests) != 2 {
+		t.Fatal("expected validator to be cached by index", infos, requests)
+	}
+
+	// Indices come from the user, and mustn't match anything else in the cache
+	infos, err = cct.ccl.GetValidatorInfo([]string{el, "bob", "-1", ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(infos) != 0 || len(requests) != 2 {
+		t.Fatal("expected invalid indices to be ignored", infos, requests)
 	}
 }
 
