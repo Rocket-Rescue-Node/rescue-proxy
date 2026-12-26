@@ -19,6 +19,9 @@ type MockConsensusLayer struct {
 	validators map[string]*apiv1.Validator
 	Indices    map[rptypes.ValidatorPubkey]string
 	Keys       map[rptypes.ValidatorPubkey]*Key
+
+	// If set, validator lookups fail with this error
+	LookupErr error
 }
 
 func NewMockConsensusLayer(numValidators int, seed string) *MockConsensusLayer {
@@ -113,6 +116,10 @@ func (m *MockConsensusLayer) AddExecutionValidators(e *MockExecutionLayer, seed 
 }
 
 func (m *MockConsensusLayer) GetValidatorInfo(idx []string) (map[string]*consensuslayer.ValidatorInfo, error) {
+	if m.LookupErr != nil {
+		return nil, m.LookupErr
+	}
+
 	out := make(map[string]*consensuslayer.ValidatorInfo)
 	for _, k := range idx {
 		v, ok := m.validators[k]

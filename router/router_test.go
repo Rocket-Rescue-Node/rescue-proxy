@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1102,6 +1103,25 @@ func TestRouterRVInvalidSignature(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatal("unexpected response", code, body)
 		}
+	}
+}
+
+func TestRouterRVLookupError(t *testing.T) {
+	errs := make(chan error)
+	rt := setup(t, errs)
+
+	// Without the validator's info, we can't check its fee recipient, so the request mustn't be proxied
+	rt.pr.CL.(*test.MockConsensusLayer).LookupErr = errors.New("beacon node unavailable")
+	go rt.start()
+
+	// This would be allowed otherwise
+	solo, _ := rt.soloValidator(t)
+	registration := rt.registration(t, solo, solo, "0xabcf8e0d4e9587369b2301d0790347320302cc09")
+
+	username, pw := rt.validAuth(t, false)
+	code, body := rt.request(t, username, pw, http.MethodPost, "/eth/v1/validator/register_validator", "["+registration+"]")
+	if code != http.StatusInternalServerError {
+		t.Fatal("unexpected response", code, body)
 	}
 }
 

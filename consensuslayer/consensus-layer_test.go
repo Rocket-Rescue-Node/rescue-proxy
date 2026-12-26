@@ -411,6 +411,15 @@ func TestGetValidatorInfoByPubkey(t *testing.T) {
 		t.Fatal("unexpected requests", requests)
 	}
 
+	// If they're all cached, the BN mustn't be queried, as a query without any IDs gets the whole state
+	cached, err := cct.ccl.GetValidatorInfoByPubkey(pubkeys[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cached) != 1 || cached[pubkeys[0]] == nil || len(requests) != 2 {
+		t.Fatal("expected validator to be cached by pubkey", cached, requests)
+	}
+
 	// It should also have been cached by its index
 	infos, err := cct.ccl.GetValidatorInfo([]string{"100"})
 	if err != nil {
