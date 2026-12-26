@@ -439,6 +439,74 @@ func TestGetValidatorInfoByPubkey(t *testing.T) {
 	}
 }
 
+func TestDuplicateLookups(t *testing.T) {
+	const validator = `{"index":"%d","balance":"32005252956","status":"active_ongoing","validator":{"pubkey":"%s","withdrawal_credentials":"0x010000000000000000000000801e880e2e9aa87b20c9cc9ebf7375adb11eac21","effective_balance":"32000000000","slashed":false,"activation_eligibility_epoch":"0","activation_epoch":"0","exit_epoch":"18446744073709551615","withdrawable_epoch":"18446744073709551615"}}`
+	first, second := "0x"+strings.Repeat("ab", rptypes.ValidatorPubkeyLength), "0x"+strings.Repeat("cd", rptypes.ValidatorPubkeyLength)
+
+	s := httptest.NewServer(&mockHandler{
+		t: t,
+		h: func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				IDs []string `json:"ids"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+
+			validators := make([]string, 0)
+			seen := make(map[string]struct{})
+			for _, id := range body.IDs {
+				// Lodestar refuses requests like this
+				if _, ok := seen[id]; ok {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				seen[id] = struct{}{}
+
+				switch id {
+				case "100":
+					validators = append(validators, fmt.Sprintf(validator, 100, first))
+				case second:
+					validators = append(validators, fmt.Sprintf(validator, 101, second))
+				}
+			}
+			_, _ = fmt.Fprintf(w, `{"execution_optimistic":false,"data":[%s]}`, strings.Join(validators, ","))
+		},
+	})
+	t.Cleanup(s.Close)
+
+	u, err := url.Parse(s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cct := setup(t, u)
+	err = cct.ccl.Init(cct.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cct.ccl.Deinit)
+
+	byIndex, err := cct.ccl.GetValidatorInfo([]string{"100", "99", "100", "0100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byIndex) != 1 || byIndex["100"] == nil {
+		t.Fatal("expected validator 100", byIndex)
+	}
+
+	pubkey, err := rptypes.HexToValidatorPubkey(strings.TrimPrefix(second, "0x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPubkey, err := cct.ccl.GetValidatorInfoByPubkey([]rptypes.ValidatorPubkey{pubkey, {}, pubkey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byPubkey) != 1 || byPubkey[pubkey] == nil {
+		t.Fatal("expected validator 101", byPubkey)
+	}
+}
+
 func TestBuilderDomain(t *testing.T) {
 	s := httptest.NewServer(&mockHandler{t: t})
 	t.Cleanup(s.Close)

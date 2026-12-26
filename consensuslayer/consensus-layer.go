@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -269,6 +270,12 @@ func (c *CachingConsensusLayer) queryValidatorInfo(opts *api.ValidatorsOpts) (ma
 	// Create a context to enforce a timeout
 	vCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
+	// Lodestar returns an error if the same validator is requested twice
+	slices.Sort(opts.Indices)
+	opts.Indices = slices.Compact(opts.Indices)
+	slices.SortFunc(opts.PubKeys, func(a, b phase0.BLSPubKey) int { return bytes.Compare(a[:], b[:]) })
+	opts.PubKeys = slices.Compact(opts.PubKeys)
 
 	opts.State = "head"
 	resp, err := c.client.Validators(vCtx, opts)
