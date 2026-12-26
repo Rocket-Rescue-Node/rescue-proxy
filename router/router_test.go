@@ -652,7 +652,8 @@ func TestRouterPBPRP(t *testing.T) {
 
 	}
 
-	username, pw := rt.validAuth(t, false)
+	// rETH is only allowed for a node's own validators
+	username, pw := rt.authFor(t, vMap[pubkeys[1]].NodeAddress, false)
 	resp, err := http.Post(
 		"http://"+username+":"+pw+"@"+rt.pr.Addr+"/eth/v1/validator/prepare_beacon_proposer",
 		"application/json",
@@ -1101,6 +1102,37 @@ func TestRouterRVInvalidSignature(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatal("unexpected response", code, body)
 		}
+	}
+}
+
+func TestRouterPBPREthOtherNode(t *testing.T) {
+	errs := make(chan error)
+	rt := setup(t, errs)
+	go rt.start()
+
+	const path = "/eth/v1/validator/prepare_beacon_proposer"
+	const body = `[{"validator_index": "%s", "fee_recipient": "%s"}]`
+
+	el := rt.pr.EL.(*test.MockExecutionLayer)
+	for pubkey, info := range el.VMap {
+		index := rt.pr.CL.(*test.MockConsensusLayer).Indices[pubkey]
+		rEth := fmt.Sprintf(body, index, el.REth.String())
+		expected := fmt.Sprintf(body, index, info.ExpectedFeeRecipient.String())
+
+		owner, ownerPw := rt.authFor(t, info.NodeAddress, false)
+		other, otherPw := rt.authFor(t, common.HexToAddress("0x01"), false)
+
+		if code, body := rt.request(t, owner, ownerPw, http.MethodPost, path, rEth); code != http.StatusOK {
+			t.Fatal("a node should be able to use rETH", code, body)
+		}
+		if code, body := rt.request(t, other, otherPw, http.MethodPost, path, rEth); code != http.StatusConflict {
+			t.Fatal("a node shouldn't be able to give away another node's fees", code, body)
+		}
+		// The right fee recipient can't hurt anyone, so operators can share a login between their nodes
+		if code, body := rt.request(t, other, otherPw, http.MethodPost, path, expected); code != http.StatusOK {
+			t.Fatal("the expected fee recipient should always be allowed", code, body)
+		}
+		break
 	}
 }
 

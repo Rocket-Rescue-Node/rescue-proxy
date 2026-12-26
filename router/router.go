@@ -94,7 +94,7 @@ func (pr *ProxyRouter) logCredentialSharing(authInfo authInfo,
 }
 
 func (pr *ProxyRouter) readContext(ctx context.Context) (authInfo, error) {
-	// Grab the authorized node address, only used for metrics/logging
+	// Grab the authorized node address
 	authedNode, ok := ctx.Value(prContextNodeAddrKey).([]byte)
 	if !ok {
 		return authInfo{}, fmt.Errorf("unable to retrieve node address")
@@ -139,7 +139,10 @@ func (pr *ProxyRouter) rocketPoolPBPGuard(authInfo authInfo, validatorInfo *cons
 
 	// rETH address is a 'safe' default fee recipient, and should be allowed.
 	// However, it does indicate a misconfigured node, so log it.
-	if strings.EqualFold(pr.EL.REthAddress().String(), feeRecipient) {
+	//
+	// Nothing in this request proves that the user has custody of the validator, so only allow it if they
+	// logged in as its node. Otherwise, they could give away someone else's fees.
+	if authInfo.nodeAddr == rpInfo.NodeAddress && strings.EqualFold(pr.EL.REthAddress().String(), feeRecipient) {
 		pr.m.Counter("prepare_beacon_reth_fee_recipient").Inc()
 		pr.Logger.Warn("prepare_beacon_proposer called with rETH fee recipient",
 			zap.String("expected", rpInfo.ExpectedFeeRecipient.String()),
