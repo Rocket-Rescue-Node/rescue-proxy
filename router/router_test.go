@@ -124,6 +124,27 @@ func (rt routerTest) validAuth(t *testing.T, solo bool) (string, string) {
 	return cred.Base64URLEncodeUsername(), pw
 }
 
+// request sends a request with a login, and returns the status code and body
+func (rt routerTest) request(t *testing.T, username, pw, method, path, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, "http://"+rt.pr.Addr+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth(username, pw)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(respBody)
+}
+
 func TestRouterStartStop(t *testing.T) {
 	errs := make(chan error)
 	rt := setup(t, errs)
@@ -190,7 +211,7 @@ func TestRouterGoodAuth(t *testing.T) {
 	go rt.start()
 
 	username, pw := rt.validAuth(t, false)
-	resp, err := http.Get("http://" + username + ":" + pw + "@" + rt.pr.Addr)
+	resp, err := http.Get("http://" + username + ":" + pw + "@" + rt.pr.Addr + "/eth/v1/node/version")
 	if err != nil {
 		t.Fatal("unexpected error", err)
 	}
@@ -242,7 +263,7 @@ func TestRouterGoodAuthPartner(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp, err := http.Get("http://" + username + ":" + pw + "@" + rt.pr.Addr)
+	resp, err := http.Get("http://" + username + ":" + pw + "@" + rt.pr.Addr + "/eth/v1/node/version")
 	if err != nil {
 		t.Fatal("unexpected error", err)
 	}
@@ -273,7 +294,7 @@ func TestRouterGoodAuthSolo(t *testing.T) {
 	go rt.start()
 
 	username, pw := rt.validAuth(t, true)
-	resp, err := http.Get("http://" + username + ":" + pw + "@" + rt.pr.Addr)
+	resp, err := http.Get("http://" + username + ":" + pw + "@" + rt.pr.Addr + "/eth/v1/node/version")
 	if err != nil {
 		t.Fatal("unexpected error", err)
 	}
@@ -1011,6 +1032,64 @@ func TestRouterRVCheater(t *testing.T) {
 	}
 	if !strings.HasPrefix(eMap["error"], "actual fee recipient 0xabcf8e0d4e9587369b2301d0790347320302cc09 didn't match expected fee recipient") {
 		t.Fatal("unexpected status", eMap["error"])
+	}
+}
+
+func TestRouterEndpoints(t *testing.T) {
+	errs := make(chan error)
+	rt := setup(t, errs)
+	go rt.start()
+
+	username, pw := rt.validAuth(t, false)
+	for request, expected := range map[string]int{
+		"GET /eth/v1/node/health":                             http.StatusOK,
+		"GET /eth/v1/events?topics=head":                      http.StatusOK,
+		"GET /eth/v3/validator/blocks/123?randao_reveal=0x00": http.StatusOK,
+		"GET /eth/v1/beacon/states/head/validators/0xabcd":    http.StatusOK,
+		"POST /eth/v1/validator/liveness/123":                 http.StatusOK,
+		"POST /eth/v1/validator/prepare_beacon_proposer":      http.StatusOK,
+		"POST /eth/v1/beacon/pool/voluntary_exits":            http.StatusOK,
+		"POST /eth/v1/beacon/blinded_blocks":                  http.StatusOK,
+		"POST /prysm/validators/performance":                  http.StatusOK,
+		"GET /":                                               http.StatusNotFound,
+		"GET /lighthouse/logs":                                http.StatusNotFound,
+		"POST /lighthouse/finalize":                           http.StatusNotFound,
+		"DELETE /prysm/v1/node/trusted_peers/x":               http.StatusNotFound,
+		"PUT /teku/v1/admin/log_level":                        http.StatusNotFound,
+		"POST /nimbus/v1/graffiti":                            http.StatusNotFound,
+		"GET /eth/v2/debug/beacon/states/head":                http.StatusNotFound,
+		"GET /eth/v1/node/identity":                           http.StatusNotFound,
+		// These need guards before they can be allowed
+		"POST /eth/v1/validator/proposer_preferences": http.StatusNotFound,
+		"POST /eth/v1/validator/builder_preferences":  http.StatusNotFound,
+		"POST /eth/v4/validator/blocks/123":           http.StatusNotFound,
+		// Wrong method
+		"POST /eth/v1/node/health":         http.StatusNotFound,
+		"DELETE /eth/v2/beacon/blocks":     http.StatusNotFound,
+		"GET /eth/v1/validator/liveness/1": http.StatusNotFound,
+		// Paths which only look like an allowed one
+		"GET /eth/v1/node/health/":                           http.StatusNotFound,
+		"GET /eth/v1/node/health/x":                          http.StatusNotFound,
+		"GET /x/eth/v1/node/health":                          http.StatusNotFound,
+		"GET /eth/v1/node/health%0a":                         http.StatusNotFound,
+		"GET /eth/v1/beacon/states/%2e%2e/fork":              http.StatusNotFound,
+		"GET /eth/v1/beacon/states/x%2f..%2f..%2fpeers/fork": http.StatusNotFound,
+		"GET /eth/v1/beacon/states//fork":                    http.StatusNotFound,
+		"GET /eth/v1/beacon/states/%252e%252e/fork":          http.StatusNotFound,
+	} {
+		method, path, _ := strings.Cut(request, " ")
+		body := ""
+		if method == http.MethodPost {
+			body = "[]"
+		}
+		if code, respBody := rt.request(t, username, pw, method, path, body); code != expected {
+			t.Error("unexpected response", request, code, respBody)
+		}
+	}
+
+	// Logging in comes first
+	if code, body := rt.request(t, username, "", http.MethodPost, "/lighthouse/finalize", "{}"); code != http.StatusUnauthorized {
+		t.Fatal("unexpected response", code, body)
 	}
 }
 

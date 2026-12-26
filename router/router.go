@@ -422,6 +422,13 @@ func (pr *ProxyRouter) authenticate(r *http.Request) (gbp.AuthenticationStatus, 
 		}
 		pr.m.Counter("auth_ok_solo").Inc()
 	}
+
+	if !allowedEndpoints.contains(r) {
+		pr.m.Counter("endpoint_not_allowed").Inc()
+		pr.Logger.Warn("Refusing to proxy endpoint", zap.String("method", r.Method), zap.String("path", r.URL.Path))
+		return gbp.NotFound, nil, fmt.Errorf("endpoint is not supported by Rescue Node")
+	}
+
 	pr.Logger.Debug("Proxying Guarded URI", zap.String("uri", r.RequestURI))
 	// Add the node address to the request context
 	ctx := context.WithValue(r.Context(), prContextNodeAddrKey, ac.Credential.NodeId)
