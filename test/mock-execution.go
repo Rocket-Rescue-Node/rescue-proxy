@@ -24,7 +24,8 @@ type MockExecutionLayer struct {
 }
 
 func NewMockExecutionLayer(numNodes int, numOdaoNodes int, numValidators int, numSWValidators int, seed string) *MockExecutionLayer {
-	hash := md5.Sum([]byte(seed))
+	// Don't share a seed with the consensus layer, or both would generate the same keys
+	hash := md5.Sum([]byte("execution " + seed))
 	// Use the low 8 bytes as the seed for rand
 	seedInt := binary.LittleEndian.Uint64(hash[len(hash)-8:])
 	chaos := rand.NewSource(int64(seedInt))

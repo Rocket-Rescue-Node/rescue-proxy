@@ -61,7 +61,8 @@ func NewMockConsensusLayer(numValidators int, seed string) *MockConsensusLayer {
 }
 
 func (m *MockConsensusLayer) AddExecutionValidators(e *MockExecutionLayer, seed string) {
-	hash := md5.Sum([]byte(seed))
+	// Don't share a seed with either layer, or this would generate the same keys
+	hash := md5.Sum([]byte("vaults " + seed))
 	// Use the low 8 bytes as the seed for rand
 	seedInt := binary.LittleEndian.Uint64(hash[len(hash)-8:])
 	chaos := rand.NewSource(int64(seedInt))
