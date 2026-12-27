@@ -6,13 +6,12 @@ import (
 
 	"github.com/Rocket-Rescue-Node/rescue-proxy/executionlayer/dataprovider"
 	"github.com/ethereum/go-ethereum/common"
-	rptypes "github.com/rocket-pool/smartnode/bindings/types"
 )
 
 type MapsCache struct {
-	// A long-lived index of pubkey->node address
+	// A long-lived index of validatorKey->node address
 	//
-	// If a guarded query contains a pubkey we've seen before, and the fee recipient is
+	// If a guarded query contains a validator we've seen before, and the fee recipient is
 	// the smoothing pool, no further validation is needed, so we can exit early based
 	// on membership in this map.
 	//
@@ -39,9 +38,9 @@ func (m *MapsCache) init() error {
 	return nil
 }
 
-func (m *MapsCache) getMinipoolNode(pubkey rptypes.ValidatorPubkey) (cachedValidator, error) {
+func (m *MapsCache) getMinipoolNode(validator validatorKey) (cachedValidator, error) {
 
-	void, ok := m.minipoolIndex.Load(pubkey)
+	void, ok := m.minipoolIndex.Load(validator)
 	if !ok {
 		return cachedValidator{}, &NotFoundError{}
 	}
@@ -54,18 +53,18 @@ func (m *MapsCache) getMinipoolNode(pubkey rptypes.ValidatorPubkey) (cachedValid
 	return info, nil
 }
 
-func (m *MapsCache) addMinipoolNode(pubkey rptypes.ValidatorPubkey, nodeAddr common.Address) error {
+func (m *MapsCache) addMinipoolNode(validator validatorKey, nodeAddr common.Address) error {
 
-	m.minipoolIndex.Store(pubkey, cachedValidator{
+	m.minipoolIndex.Store(validator, cachedValidator{
 		NodeAddress: nodeAddr,
 		IsMegapool:  false,
 	})
 	return nil
 }
 
-func (m *MapsCache) addMegapoolNode(pubkey rptypes.ValidatorPubkey, nodeAddr common.Address) error {
+func (m *MapsCache) addMegapoolNode(validator validatorKey, nodeAddr common.Address) error {
 
-	m.minipoolIndex.Store(pubkey, cachedValidator{
+	m.minipoolIndex.Store(validator, cachedValidator{
 		NodeAddress: nodeAddr,
 		IsMegapool:  true,
 	})

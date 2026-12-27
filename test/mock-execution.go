@@ -16,12 +16,16 @@ type MockExecutionLayer struct {
 	nodes     []*executionlayer.RPInfo
 	odaoNodes []common.Address
 	VMap      map[rptypes.ValidatorPubkey]*executionlayer.RPInfo
+	// The minipool or megapool which claims each validator in VMap
+	Contracts map[rptypes.ValidatorPubkey]common.Address
+	Keys      map[rptypes.ValidatorPubkey]*Key
 	REth      common.Address
 	SWVaults  map[common.Address]common.Address
 }
 
 func NewMockExecutionLayer(numNodes int, numOdaoNodes int, numValidators int, numSWValidators int, seed string) *MockExecutionLayer {
-	hash := md5.Sum([]byte(seed))
+	// Don't share a seed with the consensus layer, or both would generate the same keys
+	hash := md5.Sum([]byte("execution " + seed))
 	// Use the low 8 bytes as the seed for rand
 	seedInt := binary.LittleEndian.Uint64(hash[len(hash)-8:])
 	chaos := rand.NewSource(int64(seedInt))
@@ -31,6 +35,8 @@ func NewMockExecutionLayer(numNodes int, numOdaoNodes int, numValidators int, nu
 	out.nodes = make([]*executionlayer.RPInfo, 0, numNodes)
 	out.odaoNodes = make([]common.Address, 0, numOdaoNodes)
 	out.VMap = make(map[rptypes.ValidatorPubkey]*executionlayer.RPInfo, numValidators)
+	out.Contracts = make(map[rptypes.ValidatorPubkey]common.Address, numValidators)
+	out.Keys = make(map[rptypes.ValidatorPubkey]*Key, numValidators)
 
 	// Create a fake rETH address
 	out.REth = randAddress(gen)
@@ -55,7 +61,10 @@ func NewMockExecutionLayer(numNodes int, numOdaoNodes int, numValidators int, nu
 	for i := 0; i < numValidators; i++ {
 		// Pick a random node
 		info := out.nodes[gen.Int31n(int32(numNodes))]
-		out.VMap[randPubkey(gen)] = info
+		key := randKey(gen)
+		out.VMap[key.Pubkey] = info
+		out.Contracts[key.Pubkey] = randAddress(gen)
+		out.Keys[key.Pubkey] = key
 	}
 
 	out.SWVaults = make(map[common.Address]common.Address, numSWValidators)
@@ -89,9 +98,9 @@ func (m *MockExecutionLayer) ForEachOdaoNode(c executionlayer.ForEachNodeClosure
 	return nil
 }
 
-func (m *MockExecutionLayer) GetRPInfo(k rptypes.ValidatorPubkey) (*executionlayer.RPInfo, error) {
+func (m *MockExecutionLayer) GetRPInfo(k rptypes.ValidatorPubkey, withdrawalAddress common.Address) (*executionlayer.RPInfo, error) {
 	out, ok := m.VMap[k]
-	if !ok {
+	if !ok || m.Contracts[k] != withdrawalAddress {
 		return nil, nil
 	}
 	return out, nil

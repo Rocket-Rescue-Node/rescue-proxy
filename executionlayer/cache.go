@@ -12,7 +12,16 @@ func (e *NotFoundError) Error() string {
 	return "Key not found in cache"
 }
 
-// cachedValidator maps a pubkey to its owning node and whether it belongs to a megapool.
+// validatorKey identifies a Rocket Pool validator by its pubkey, and the minipool or megapool it belongs to.
+//
+// A pubkey isn't enough, as nodes can add pubkeys to their megapool that belong to someone else. However,
+// they can't change the validator's withdrawal address, which is always its minipool or megapool.
+type validatorKey struct {
+	Pubkey            rptypes.ValidatorPubkey
+	WithdrawalAddress common.Address
+}
+
+// cachedValidator maps a validatorKey to its owning node and whether it belongs to a megapool.
 type cachedValidator struct {
 	NodeAddress common.Address
 	IsMegapool  bool
@@ -20,9 +29,9 @@ type cachedValidator struct {
 
 type Cache interface {
 	init() error
-	getMinipoolNode(rptypes.ValidatorPubkey) (cachedValidator, error)
-	addMinipoolNode(rptypes.ValidatorPubkey, common.Address) error
-	addMegapoolNode(rptypes.ValidatorPubkey, common.Address) error
+	getMinipoolNode(validatorKey) (cachedValidator, error)
+	addMinipoolNode(validatorKey, common.Address) error
+	addMegapoolNode(validatorKey, common.Address) error
 	getNodeInfo(common.Address) (*dataprovider.NodeInfo, error)
 	addNodeInfo(common.Address, *dataprovider.NodeInfo) error
 	forEachNode(ForEachNodeClosure) error

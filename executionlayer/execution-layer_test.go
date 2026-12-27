@@ -16,6 +16,7 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	rptypes "github.com/rocket-pool/smartnode/bindings/types"
 	"go.uber.org/zap/zaptest"
 )
@@ -63,8 +64,10 @@ type mockNode struct {
 	minipools       int
 	megapools       int
 	megapoolAddress common.Address
-	minipoolMap     map[rptypes.ValidatorPubkey]interface{}
+	minipoolMap     map[rptypes.ValidatorPubkey]common.Address
 	megapoolMap     map[rptypes.ValidatorPubkey]interface{}
+	// Pubkeys which this node added to its megapool, but which belong to someone else
+	squatted []rptypes.ValidatorPubkey
 }
 
 type mockEC struct {
@@ -97,18 +100,20 @@ func pubkeyFromMegapool(addr common.Address, index int) string {
 	return fmt.Sprintf("f1%02x%092s", index, addr.String()[2:])
 }
 
-func (m *mockEC) GetAllMinipools(nodes map[common.Address]*dataprovider.NodeInfo, opts *bind.CallOpts) (map[common.Address][]rptypes.ValidatorPubkey, error) {
-	out := make(map[common.Address][]rptypes.ValidatorPubkey)
+func (m *mockEC) GetAllMinipools(nodes map[common.Address]*dataprovider.NodeInfo, opts *bind.CallOpts) (map[common.Address][]dataprovider.Minipool, error) {
+	out := make(map[common.Address][]dataprovider.Minipool)
 	for _, node := range m.nodes {
-		node.minipoolMap = make(map[rptypes.ValidatorPubkey]interface{})
+		node.minipoolMap = make(map[rptypes.ValidatorPubkey]common.Address)
 		for range node.minipools {
 			pubkey := pubkeyFromMinipool(node.addr)
 			h, err := hex.DecodeString(pubkey)
 			if err != nil {
 				return nil, errors.New("unexpected invalid pubkey")
 			}
-			out[node.addr] = append(out[node.addr], rptypes.BytesToValidatorPubkey(h))
-			node.minipoolMap[rptypes.BytesToValidatorPubkey(h)] = struct{}{}
+			pk := rptypes.BytesToValidatorPubkey(h)
+			address := common.BytesToAddress(crypto.Keccak256(pk[:]))
+			out[node.addr] = append(out[node.addr], dataprovider.Minipool{Address: address, Pubkey: pk})
+			node.minipoolMap[pk] = address
 		}
 	}
 	return out, nil
@@ -131,6 +136,7 @@ func (m *mockEC) GetAllMegapools(nodes map[common.Address]*dataprovider.NodeInfo
 			out[node.addr] = append(out[node.addr], pk)
 			node.megapoolMap[pk] = struct{}{}
 		}
+		out[node.addr] = append(out[node.addr], node.squatted...)
 	}
 	return out, nil
 }
@@ -233,7 +239,7 @@ func TestELGetRPInfoMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rpinfo, err := et.ec.GetRPInfo(rptypes.BytesToValidatorPubkey([]byte{0x01}))
+	rpinfo, err := et.ec.GetRPInfo(rptypes.BytesToValidatorPubkey([]byte{0x01}), common.Address{})
 	if err != nil {
 		t.Fatal("unexpected error", err)
 	}
@@ -270,8 +276,8 @@ func TestELGetRPInfo(t *testing.T) {
 	}
 
 	for _, node := range mockEC.nodes {
-		for pubkey := range node.minipoolMap {
-			rpinfo, err := et.ec.GetRPInfo(pubkey)
+		for pubkey, minipool := range node.minipoolMap {
+			rpinfo, err := et.ec.GetRPInfo(pubkey, minipool)
 			if err != nil {
 				t.Fatal("unexpected error", err)
 			}
@@ -397,8 +403,8 @@ func TestELForEaches(t *testing.T) {
 	// Get rpinfo as with the sql cache
 	found := 0
 	for _, n := range hec.nodes {
-		for pk := range n.minipoolMap {
-			ri, err := et.ec.GetRPInfo(pk)
+		for pk, minipool := range n.minipoolMap {
+			ri, err := et.ec.GetRPInfo(pk, minipool)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -454,8 +460,8 @@ func TestELGetRPInfoMegapool(t *testing.T) {
 	}
 
 	optedOut := mock.nodes[0]
-	for pk := range optedOut.minipoolMap {
-		ri, err := et.ec.GetRPInfo(pk)
+	for pk, minipool := range optedOut.minipoolMap {
+		ri, err := et.ec.GetRPInfo(pk, minipool)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -467,7 +473,7 @@ func TestELGetRPInfoMegapool(t *testing.T) {
 		}
 	}
 	for pk := range optedOut.megapoolMap {
-		ri, err := et.ec.GetRPInfo(pk)
+		ri, err := et.ec.GetRPInfo(pk, optedOut.megapoolAddress)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -481,7 +487,7 @@ func TestELGetRPInfoMegapool(t *testing.T) {
 
 	optedIn := mock.nodes[1]
 	for pk := range optedIn.megapoolMap {
-		ri, err := et.ec.GetRPInfo(pk)
+		ri, err := et.ec.GetRPInfo(pk, optedIn.megapoolAddress)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -490,6 +496,76 @@ func TestELGetRPInfoMegapool(t *testing.T) {
 		}
 		if ri.ExpectedFeeRecipient.String() != common.HexToAddress(rocketSmoothingPool).String() {
 			t.Fatalf("expected smoothing pool fee recipient, got %s", ri.ExpectedFeeRecipient)
+		}
+	}
+}
+
+// A node can add any pubkey to its megapool. That mustn't affect the validator's actual owner.
+func TestELGetRPInfoSquatted(t *testing.T) {
+	victim := &mockNode{
+		addr:            common.HexToAddress("0x0000000000000000000001234567899876543210"),
+		minipools:       1,
+		megapools:       1,
+		megapoolAddress: common.HexToAddress("0x00000000000000000000000000000000aaaa0001"),
+	}
+	attacker := &mockNode{
+		addr:            common.HexToAddress("0x0000000000000000000002234567899876543210"),
+		megapools:       1,
+		megapoolAddress: common.HexToAddress("0x00000000000000000000000000000000bbbb0002"),
+	}
+	soloPubkey := rptypes.BytesToValidatorPubkey(bytes.Repeat([]byte{0xf2}, rptypes.ValidatorPubkeyLength))
+	soloAddress := common.HexToAddress("0x00000000000000000000000000000000cccc0003")
+
+	mock := &mockEC{t, []*mockNode{victim, attacker}, nil}
+	// Populate the victim's validators so that they can be squatted
+	if _, err := mock.GetAllMinipools(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mock.GetAllMegapools(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[rptypes.ValidatorPubkey]common.Address{}
+	for pk, minipool := range victim.minipoolMap {
+		expected[pk] = minipool
+	}
+	for pk := range victim.megapoolMap {
+		expected[pk] = victim.megapoolAddress
+	}
+	for pk := range expected {
+		attacker.squatted = append(attacker.squatted, pk)
+	}
+	attacker.squatted = append(attacker.squatted, soloPubkey)
+
+	et := setup(t, mock)
+	if err := et.ec.Init(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Nodes are cached in a random order, so refresh a few times to make sure that it doesn't matter
+	for range 20 {
+		if err := et.ec.newCache(et.ec.Logger.Debug); err != nil {
+			t.Fatal(err)
+		}
+
+		for pk, withdrawalAddress := range expected {
+			ri, err := et.ec.GetRPInfo(pk, withdrawalAddress)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ri == nil || ri.NodeAddress != victim.addr {
+				t.Fatalf("expected validator to belong to %s, got %v", victim.addr, ri)
+			}
+			if *ri.ExpectedFeeRecipient == attacker.megapoolAddress {
+				t.Fatal("expected fee recipient belongs to the attacker")
+			}
+		}
+
+		ri, err := et.ec.GetRPInfo(soloPubkey, soloAddress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ri != nil {
+			t.Fatalf("expected solo validator not to have rp info, got %v", ri)
 		}
 	}
 }
@@ -520,8 +596,8 @@ func TestELGetRPInfoMixedMinipoolMegapoolNonSP(t *testing.T) {
 	}
 
 	recipients := make(map[rptypes.ValidatorPubkey]common.Address)
-	for pk := range node.minipoolMap {
-		ri, err := et.ec.GetRPInfo(pk)
+	for pk, minipool := range node.minipoolMap {
+		ri, err := et.ec.GetRPInfo(pk, minipool)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -537,7 +613,7 @@ func TestELGetRPInfoMixedMinipoolMegapoolNonSP(t *testing.T) {
 		recipients[pk] = *ri.ExpectedFeeRecipient
 	}
 	for pk := range node.megapoolMap {
-		ri, err := et.ec.GetRPInfo(pk)
+		ri, err := et.ec.GetRPInfo(pk, megapoolAddr)
 		if err != nil {
 			t.Fatal(err)
 		}

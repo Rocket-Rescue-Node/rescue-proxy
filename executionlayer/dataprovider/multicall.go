@@ -290,7 +290,7 @@ func (m *Multicall) GetAllNodes(opts *bind.CallOpts) (map[common.Address]*NodeIn
 	return nodeMap, nil
 }
 
-func (m *Multicall) GetAllMinipools(nodes map[common.Address]*NodeInfo, opts *bind.CallOpts) (map[common.Address][]rptypes.ValidatorPubkey, error) {
+func (m *Multicall) GetAllMinipools(nodes map[common.Address]*NodeInfo, opts *bind.CallOpts) (map[common.Address][]Minipool, error) {
 	type nodeInfo struct {
 		address       common.Address
 		minipoolCount *big.Int
@@ -361,10 +361,14 @@ func (m *Multicall) GetAllMinipools(nodes map[common.Address]*NodeInfo, opts *bi
 		return nil, fmt.Errorf("failed to execute minipool pubkey batch: %w", err)
 	}
 
-	// Finally, create an address->[]pubkey map to return
-	out := make(map[common.Address][]rptypes.ValidatorPubkey, len(nodeInfos))
+	// Finally, create an address->[]Minipool map to return
+	out := make(map[common.Address][]Minipool, len(nodeInfos))
 	for _, nodeInfo := range nodeInfos {
-		out[nodeInfo.address] = nodeInfo.validators
+		minipools := make([]Minipool, 0, len(nodeInfo.minipools))
+		for i, address := range nodeInfo.minipools {
+			minipools = append(minipools, Minipool{Address: address, Pubkey: nodeInfo.validators[i]})
+		}
+		out[nodeInfo.address] = minipools
 	}
 
 	return out, nil
