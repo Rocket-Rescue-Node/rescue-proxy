@@ -1,4 +1,4 @@
-VERSION = v4.0.4
+VERSION = v4.1.0
 
 # Versions with a suffix, such as v4.1.0-rc.1, aren't tagged as latest, so that nothing deploys them by accident
 PRERELEASE := $(findstring -,$(VERSION))
