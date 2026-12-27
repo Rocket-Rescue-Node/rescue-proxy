@@ -1,5 +1,8 @@
 VERSION = v4.0.4
 
+# Versions with a suffix, such as v4.1.0-rc.1, aren't tagged as latest, so that nothing deploys them by accident
+PRERELEASE := $(findstring -,$(VERSION))
+
 ABIGEN_CMD := go run github.com/ethereum/go-ethereum/cmd/abigen@v1.16.1 --v2
 
 SOURCEDIR := .
@@ -63,12 +66,16 @@ clean:
 .PHONY: docker
 docker: all
 	docker build . -t rocketrescuenode/rescue-proxy:$(VERSION)
+ifndef PRERELEASE
 	docker tag rocketrescuenode/rescue-proxy:$(VERSION) rocketrescuenode/rescue-proxy:latest
+endif
 	docker tag rocketrescuenode/rescue-proxy:$(VERSION) rescue-proxy:latest
 
 .PHONY: publish
 publish:
+ifndef PRERELEASE
 	docker push rocketrescuenode/rescue-proxy:latest
+endif
 	docker push rocketrescuenode/rescue-proxy:$(VERSION)
 
 .DELETE_ON_ERROR: cov.out
