@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/Rocket-Rescue-Node/credentials v0.0.0-20261226050112-4b19b8dd17a0
-	github.com/Rocket-Rescue-Node/guarded-beacon-proxy v0.3.0
+	github.com/Rocket-Rescue-Node/guarded-beacon-proxy v0.4.0
 	github.com/allegro/bigcache/v3 v3.1.0
 	github.com/attestantio/go-eth2-client v0.27.2
 	github.com/consensys/gnark-crypto v0.18.1
@@ -12,6 +12,7 @@ require (
 	github.com/gorilla/mux v1.8.0
 	github.com/pkg/errors v0.9.1
 	github.com/prometheus/client_golang v1.20.0
+	github.com/prysmaticlabs/prysm/v4 v4.0.8
 	github.com/rocket-pool/smartnode/bindings v0.0.0-20250523024043-4478efc9d256
 	github.com/rs/zerolog v1.32.0
 	go.uber.org/zap v1.25.0
@@ -58,7 +59,6 @@ require (
 	github.com/prysmaticlabs/fastssz v0.0.0-20221107182844-78142813af44 // indirect
 	github.com/prysmaticlabs/go-bitfield v0.0.0-20240618144021-706c95b2dd15 // indirect
 	github.com/prysmaticlabs/gohashtree v0.0.4-beta // indirect
-	github.com/prysmaticlabs/prysm/v4 v4.0.8 // indirect
 	github.com/r3labs/sse/v2 v2.10.0 // indirect
 	github.com/shirou/gopsutil v3.21.11+incompatible // indirect
 	github.com/supranational/blst v0.3.16-0.20250831170142-f48500c1fdbe // indirect
