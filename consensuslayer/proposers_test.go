@@ -125,3 +125,53 @@ func TestCurrentSlotBeforeGenesis(t *testing.T) {
 		t.Fatal("unexpected slot", slot)
 	}
 }
+
+// initWithSpec connects to a BN whose spec has something replaced
+func initWithSpec(t *testing.T, old, new string, proposers http.HandlerFunc) *CachingConsensusLayer {
+	mock := &mockHandler{t: t, proposers: proposers}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/eth/v1/config/spec" {
+			mock.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, strings.Replace(mainnetConfigSpec, old, new, 1))
+	}))
+	t.Cleanup(s.Close)
+
+	u, err := url.Parse(s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cct := setup(t, u)
+	if err := cct.ccl.Init(cct.ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cct.ccl.Deinit)
+	return cct.ccl
+}
+
+func TestProposersUpdatedEverySlot(t *testing.T) {
+	requests := make(chan struct{}, 100)
+	initWithSpec(t, `"SECONDS_PER_SLOT":"12"`, `"SECONDS_PER_SLOT":"1"`, func(w http.ResponseWriter, _ *http.Request) {
+		requests <- struct{}{}
+		_, _ = fmt.Fprintln(w, `{"data":[]}`)
+	})
+
+	// Skip the ones from Init
+	for len(requests) > 0 {
+		<-requests
+	}
+	select {
+	case <-requests:
+	case <-time.After(10 * time.Second):
+		t.Fatal("expected the proposers to be updated")
+	}
+}
+
+func TestDefaultSlotDuration(t *testing.T) {
+	ccl := initWithSpec(t, "SECONDS_PER_SLOT", "SOMETHING_ELSE", nil)
+	if ccl.slotDuration != 12*time.Second {
+		t.Fatal("unexpected slot duration", ccl.slotDuration)
+	}
+}
