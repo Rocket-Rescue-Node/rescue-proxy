@@ -23,6 +23,8 @@ const (
 	blockRequestMethod = "/ethereum.eth.v1alpha1.BeaconNodeValidator/GetBeaconBlock"
 
 	randaoRevealParam = "randao_reveal"
+	// Asks the beacon node not to check the RANDAO reveal. Validator clients don't use it.
+	skipRandaoVerificationParam = "skip_randao_verification"
 )
 
 var errInvalidRandaoReveal = errors.New("invalid randao_reveal")
@@ -91,6 +93,8 @@ func (pr *ProxyRouter) guardHTTPRequest(r *http.Request) (gbp.AuthenticationStat
 
 	// If there were several, the beacon node could use another one, so only proxy the one we checked
 	query := removeParam(r.URL.RawQuery, randaoRevealParam)
+	// We can't check it without knowing the proposer, so don't let the beacon node skip its own check
+	query = removeParam(query, skipRandaoVerificationParam)
 	r.URL.RawQuery = strings.TrimPrefix(query+"&"+randaoRevealParam+"="+hexutil.Encode(randaoReveal), "&")
 	return gbp.Allowed, nil
 }

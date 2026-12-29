@@ -37,19 +37,40 @@ func (rt routerTest) blockProposers() (string, string) {
 	return reveals[1000], reveals[1001]
 }
 
+// infinity is the point at infinity, which is never a valid RANDAO reveal
+var infinity = "0xc0" + strings.Repeat("00", phase0.SignatureLength-1)
+
+// checkBlockRequests sends block requests, and checks the query that each of them gets proxied with. If that's empty, the
+// request has to be refused.
+func (rt routerTest) checkBlockRequests(t *testing.T, requests map[string]string) {
+	t.Helper()
+	username, pw := rt.validAuth(t, false)
+	for request, expected := range requests {
+		rt.beacon.last = nil
+		code, body := rt.request(t, username, pw, http.MethodGet, "/eth/v3/validator/blocks/"+request, "")
+		if expected == "" {
+			if code != http.StatusBadRequest || rt.beacon.last != nil {
+				t.Error("expected the request to be refused", request, code, body)
+			}
+			continue
+		}
+		if code != http.StatusOK || rt.beacon.last == nil || rt.beacon.last.URL.RawQuery != expected {
+			t.Error("unexpected response or query", request, code, body, rt.beacon.last)
+		}
+	}
+}
+
 func TestRouterBlockRequest(t *testing.T) {
 	errs := make(chan error)
 	rt := setup(t, errs)
 	go rt.start()
 
 	current, next := rt.blockProposers()
-	infinity := "0xc0" + strings.Repeat("00", phase0.SignatureLength-1)
-	username, pw := rt.validAuth(t, false)
-	for request, expected := range map[string]string{
+	rt.checkBlockRequests(t, map[string]string{
 		// These get proxied with the query on the right
 		"1000?randao_reveal=" + current:                                 "randao_reveal=" + current,
 		"1000?randao_reveal=" + current + "&graffiti=0x12%2C":           "graffiti=0x12%2C&randao_reveal=" + current,
-		"1001?randao_reveal=" + next + "&skip_randao_verification":      "skip_randao_verification&randao_reveal=" + next,
+		"1001?randao_reveal=" + next + "&skip_randao_verification":      "randao_reveal=" + next,
 		"1000?randao_reveal=" + current + "&randao_reveal=" + infinity:  "randao_reveal=" + current,
 		"1000?[randao_reveal]=0x12&randao_reveal=" + current:            "randao_reveal=" + current,
 		"1000?randao%5Freveal=" + current + "&Randao_Reveal[]=0x12&a=b": "a=b&randao_reveal=" + current,
@@ -71,19 +92,7 @@ func TestRouterBlockRequest(t *testing.T) {
 		"1000?randao_reveal=":                                          "",
 		"1000?randao_reveal":                                           "",
 		"1000":                                                         "",
-	} {
-		rt.beacon.last = nil
-		code, body := rt.request(t, username, pw, http.MethodGet, "/eth/v3/validator/blocks/"+request, "")
-		if expected == "" {
-			if code != http.StatusBadRequest || rt.beacon.last != nil {
-				t.Error("expected the request to be refused", request, code, body)
-			}
-			continue
-		}
-		if code != http.StatusOK || rt.beacon.last == nil || rt.beacon.last.URL.RawQuery != expected {
-			t.Error("unexpected response or query", request, code, body, rt.beacon.last)
-		}
-	}
+	})
 }
 
 func TestRouterGRPCBlockRequest(t *testing.T) {
@@ -138,17 +147,15 @@ func TestRouterBlockRequestUnknownProposer(t *testing.T) {
 
 	current, _ := rt.blockProposers()
 	rt.pr.CL.(*test.MockConsensusLayer).Proposers = nil
-	username, pw := rt.validAuth(t, false)
-	for path, expected := range map[string]int{
-		"1000?randao_reveal=" + current: http.StatusOK,
-		"1002?randao_reveal=" + current: http.StatusBadRequest,
-		"1000":                          http.StatusBadRequest,
-	} {
-		code, body := rt.request(t, username, pw, http.MethodGet, "/eth/v3/validator/blocks/"+path, "")
-		if code != expected {
-			t.Error("unexpected response", path, code, body)
-		}
-	}
+	rt.checkBlockRequests(t, map[string]string{
+		"1000?randao_reveal=" + current: "randao_reveal=" + current,
+		// The beacon node has to check the reveal, as we can't
+		"1000?randao_reveal=" + infinity + "&skip_randao_verification":         "randao_reveal=" + infinity,
+		"1000?Skip%5FRandao_Verification[]=true&a=b&randao_reveal=" + infinity: "a=b&randao_reveal=" + infinity,
+
+		"1002?randao_reveal=" + current: "",
+		"1000":                          "",
+	})
 }
 
 // Checks the RANDAO reveal of a real block, from slot 15965409 on mainnet

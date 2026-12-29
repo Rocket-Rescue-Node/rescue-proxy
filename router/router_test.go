@@ -1306,7 +1306,7 @@ func TestRouterQueryFeeRecipient(t *testing.T) {
 	go rt.start()
 
 	// These have to reach the beacon node exactly as they were sent
-	const others = "graffiti=0x12%2C&builder_selection=a,b&skip_randao_verification&randao_reveal=0xab"
+	const others = "graffiti=0x12%2C&builder_selection=a,b&blinded_local&randao_reveal=0xab"
 	username, pw := rt.validAuth(t, false)
 	for query, expected := range map[string]string{
 		others:                                  others,
