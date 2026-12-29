@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package pb;
+
+option go_package = "./pb";
+
+// Messages from Prysm's API which the version of its Go module that we use doesn't have. A newer one can't be used next
+// to it, as both would register the same names.
+//
+// Copied from https://github.com/OffchainLabs/prysm/blob/v7.5.0/proto/prysm/v1alpha1/attestation.proto
+
+message SingleAttestation {
+	uint64 committee_id = 1;
+	uint64 attester_index = 2;
+	AttestationData data = 3;
+	bytes signature = 4;
+}
+
+message AttestationData {
+	uint64 slot = 1;
+	uint64 committee_index = 2;
+	bytes beacon_block_root = 3;
+	Checkpoint source = 4;
+	Checkpoint target = 5;
+}
+
+message Checkpoint {
+	uint64 epoch = 1;
+	bytes root = 2;
+}

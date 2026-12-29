@@ -31,7 +31,9 @@ type ConsensusLayer interface {
 	GetValidators() ([]*apiv1.Validator, error)
 	BuilderDomain() phase0.Domain
 	CurrentSlot() phase0.Slot
+	EpochOf(phase0.Slot) phase0.Epoch
 	GetProposer(phase0.Slot) *Proposer
+	GetCommittee(phase0.Slot, phase0.CommitteeIndex) *Committee
 }
 
 // CachingConsensusLayer provides rescue-proxy with the consensus layer information needed
@@ -62,18 +64,26 @@ type CachingConsensusLayer struct {
 	proposers      map[phase0.Epoch]map[phase0.Slot]*Proposer
 	proposersMutex sync.RWMutex
 
+	// Who attests in each slot, for attestations sent over gRPC
+	needCommittees  bool
+	committees      map[phase0.Epoch]map[committeeID]*Committee
+	committeesMutex sync.RWMutex
+
 	// Tracks the head update goroutine so Deinit can wait for it to exit
 	wg sync.WaitGroup
 }
 
-// NewConsensusLayer creates a new consensus layer client using the provided url and logger
-func NewCachingConsensusLayer(bnURL *url.URL, logger *zap.Logger, forceJSON bool) *CachingConsensusLayer {
+// NewConsensusLayer creates a new consensus layer client using the provided url and logger.
+// Committees are several MB per epoch, so only ask for them if GetCommittee gets used.
+func NewCachingConsensusLayer(bnURL *url.URL, logger *zap.Logger, forceJSON, needCommittees bool) *CachingConsensusLayer {
 	out := &CachingConsensusLayer{}
 	out.bnURL = bnURL
 	out.logger = logger
 	out.forceJSON = forceJSON
 	out.m = metrics.NewMetricsRegistry("consensus_layer")
 	out.proposers = make(map[phase0.Epoch]map[phase0.Slot]*Proposer)
+	out.needCommittees = needCommittees
+	out.committees = make(map[phase0.Epoch]map[committeeID]*Committee)
 
 	return out
 }
@@ -131,6 +141,7 @@ func (c *CachingConsensusLayer) Init(ctx context.Context) error {
 	c.logger.Info("Connected to Beacon Node", zap.String("url", c.bnURL.String()))
 
 	c.updateProposers(ctx)
+	c.updateCommittees(ctx)
 
 	// Poll for head updates
 	tickerCtx, tickerCtxCancel := context.WithCancel(ctx)
@@ -148,6 +159,7 @@ func (c *CachingConsensusLayer) Init(ctx context.Context) error {
 				return
 			case <-ticker.C:
 				c.updateProposers(tickerCtx)
+				c.updateCommittees(tickerCtx)
 
 				// Poll for head updates
 				syncingCtx, syncingCtxCancel := context.WithTimeout(tickerCtx, 2*time.Second)

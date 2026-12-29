@@ -37,7 +37,12 @@ func verifyRegistration(registration jsontypes.SignedValidatorRegistration, doma
 		return err
 	}
 
-	objectRoot, err := signed.Message.HashTreeRoot()
+	return verifySignedObject(signed.Message, domain, signed.Message.Pubkey, signed.Signature[:])
+}
+
+// verifySignedObject returns an error unless an object was signed by a validator, for a domain.
+func verifySignedObject(object interface{ HashTreeRoot() ([32]byte, error) }, domain phase0.Domain, pubkey phase0.BLSPubKey, signature []byte) error {
+	objectRoot, err := object.HashTreeRoot()
 	if err != nil {
 		return err
 	}
@@ -47,7 +52,7 @@ func verifyRegistration(registration jsontypes.SignedValidatorRegistration, doma
 		return err
 	}
 
-	if !verifySignature(signed.Message.Pubkey, signingRoot, signed.Signature) {
+	if len(signature) != phase0.SignatureLength || !verifySignature(pubkey, signingRoot, phase0.BLSSignature(signature)) {
 		return errInvalidSignature
 	}
 	return nil

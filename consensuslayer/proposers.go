@@ -11,8 +11,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// proposersLookahead is how many slots before an epoch we get its proposers. There's one attempt per slot.
-const proposersLookahead = 4
+// epochLookahead is how many slots before an epoch we get its proposers and committees. There's one attempt per slot.
+const epochLookahead = 4
 
 // domainRandao is DOMAIN_RANDAO in the consensus specs
 var domainRandao = phase0.DomainType{0x02, 0x00, 0x00, 0x00}
@@ -29,7 +29,8 @@ func (c *CachingConsensusLayer) CurrentSlot() phase0.Slot {
 	return phase0.Slot(max(0, time.Since(c.genesisTime)) / c.slotDuration)
 }
 
-func (c *CachingConsensusLayer) epochOf(slot phase0.Slot) phase0.Epoch {
+// EpochOf returns the epoch that a slot is in.
+func (c *CachingConsensusLayer) EpochOf(slot phase0.Slot) phase0.Epoch {
 	return phase0.Epoch(uint64(slot) / c.slotsPerEpoch)
 }
 
@@ -38,7 +39,7 @@ func (c *CachingConsensusLayer) epochOf(slot phase0.Slot) phase0.Epoch {
 func (c *CachingConsensusLayer) GetProposer(slot phase0.Slot) *Proposer {
 	c.proposersMutex.RLock()
 	defer c.proposersMutex.RUnlock()
-	return c.proposers[c.epochOf(slot)][slot]
+	return c.proposers[c.EpochOf(slot)][slot]
 }
 
 // updateProposers gets the proposers of this epoch from the BN, and those of the next one shortly before it starts.
@@ -48,12 +49,12 @@ func (c *CachingConsensusLayer) updateProposers(ctx context.Context) {
 	defer cancel()
 
 	currentSlot := c.CurrentSlot()
-	currentEpoch := c.epochOf(currentSlot)
+	currentEpoch := c.EpochOf(currentSlot)
 	epochs := []phase0.Epoch{currentEpoch}
 
 	// It takes a BN much longer to work out the next epoch, so only ask for that one once
-	upcomingSlot := currentSlot + proposersLookahead
-	if upcomingEpoch := c.epochOf(upcomingSlot); upcomingEpoch != currentEpoch && c.GetProposer(upcomingSlot) == nil {
+	upcomingSlot := currentSlot + epochLookahead
+	if upcomingEpoch := c.EpochOf(upcomingSlot); upcomingEpoch != currentEpoch && c.GetProposer(upcomingSlot) == nil {
 		epochs = append(epochs, upcomingEpoch)
 	}
 

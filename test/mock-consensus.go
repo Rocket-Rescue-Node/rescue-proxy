@@ -26,6 +26,9 @@ type MockConsensusLayer struct {
 	// The current slot, and the proposers which are known
 	Slot      phase0.Slot
 	Proposers map[phase0.Slot]*consensuslayer.Proposer
+
+	// The members of the committees which exist, by slot and index. If it's nil, none are known.
+	Committees map[phase0.Slot]map[phase0.CommitteeIndex][]phase0.ValidatorIndex
 }
 
 func NewMockConsensusLayer(numValidators int, seed string) *MockConsensusLayer {
@@ -175,8 +178,22 @@ func (m *MockConsensusLayer) CurrentSlot() phase0.Slot {
 	return m.Slot
 }
 
+func (m *MockConsensusLayer) EpochOf(slot phase0.Slot) phase0.Epoch {
+	return phase0.Epoch(slot / 32)
+}
+
 func (m *MockConsensusLayer) GetProposer(slot phase0.Slot) *consensuslayer.Proposer {
 	return m.Proposers[slot]
+}
+
+func (m *MockConsensusLayer) GetCommittee(slot phase0.Slot, index phase0.CommitteeIndex) *consensuslayer.Committee {
+	if m.Committees == nil {
+		return nil
+	}
+	return &consensuslayer.Committee{
+		Members: m.Committees[slot][index],
+		Domain:  phase0.Domain{0x01, 0x00, 0x00, 0x00, byte(m.EpochOf(slot))},
+	}
 }
 
 func (m *MockConsensusLayer) GetValidators() ([]*apiv1.Validator, error) {

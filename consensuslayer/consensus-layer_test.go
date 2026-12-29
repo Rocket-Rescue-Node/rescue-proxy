@@ -31,6 +31,7 @@ type mockHandler struct {
 	h func(http.ResponseWriter, *http.Request)
 	// Optional. By default, there are no proposers.
 	proposers func(http.ResponseWriter, *http.Request)
+	headSlot  uint64
 }
 
 func (m *mockHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +60,7 @@ func (m *mockHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintln(w, `{"data":{"version":"None-of-your-beeswax"}}`)
 		responded = true
 	case "/eth/v1/node/syncing":
-		_, _ = fmt.Fprintln(w, `{"data":{"head_slot":"11667455","sync_distance":"1","is_syncing":false,"is_optimistic":false,"el_offline":false}}`)
+		_, _ = fmt.Fprintf(w, `{"data":{"head_slot":"%d","sync_distance":"1","is_syncing":false,"is_optimistic":false,"el_offline":false}}`, m.headSlot)
 		responded = true
 	}
 	if responded {
@@ -90,7 +91,7 @@ func setup(t *testing.T, url *url.URL) ccTest {
 	t.Cleanup(cancel)
 
 	return ccTest{
-		ccl: NewCachingConsensusLayer(url, zaptest.NewLogger(t), false),
+		ccl: NewCachingConsensusLayer(url, zaptest.NewLogger(t), false, false),
 		ctx: ctx,
 	}
 }

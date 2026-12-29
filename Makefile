@@ -9,7 +9,7 @@ SOURCEDIR := .
 SOURCES := $(shell find $(SOURCEDIR) -name '*.go')
 PROTO_IN := proto
 PROTO_OUT := pb
-PROTOS := $(PROTO_OUT)/api.pb.go $(PROTO_OUT)/api_grpc.pb.go
+PROTOS := $(PROTO_OUT)/api.pb.go $(PROTO_OUT)/api_grpc.pb.go $(PROTO_OUT)/prysm.pb.go
 PROTO_DEPS := $(wildcard $(PROTO_IN)/*.proto)
 
 MULTICALL_ABI_DIR := executionlayer/dataprovider/abis

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	gbp "github.com/Rocket-Rescue-Node/guarded-beacon-proxy"
+	"github.com/Rocket-Rescue-Node/rescue-proxy/pb"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	prysmpb "github.com/prysmaticlabs/prysm/v4/proto/prysm/v1alpha1"
@@ -101,13 +102,21 @@ func (pr *ProxyRouter) guardHTTPRequest(r *http.Request) (gbp.AuthenticationStat
 
 // guardGRPCMessage guards the gRPC methods which guarded-beacon-proxy doesn't have a specific guard for.
 func (pr *ProxyRouter) guardGRPCMessage(method string, message []byte, ctx context.Context) (gbp.AuthenticationStatus, error) {
-	if method != blockRequestMethod {
-		return gbp.Allowed, nil
+	switch method {
+	case blockRequestMethod:
+		request := &prysmpb.BlockRequest{}
+		if err := proto.Unmarshal(message, request); err != nil {
+			return gbp.BadRequest, err
+		}
+		return pr.guardBlockRequest(phase0.Slot(request.Slot), request.RandaoReveal, ctx)
+
+	case attestationMethod:
+		attestation := &pb.SingleAttestation{}
+		if err := proto.Unmarshal(message, attestation); err != nil {
+			return gbp.BadRequest, err
+		}
+		return pr.guardAttestation(attestation, ctx)
 	}
 
-	request := &prysmpb.BlockRequest{}
-	if err := proto.Unmarshal(message, request); err != nil {
-		return gbp.BadRequest, err
-	}
-	return pr.guardBlockRequest(phase0.Slot(request.Slot), request.RandaoReveal, ctx)
+	return gbp.Allowed, nil
 }

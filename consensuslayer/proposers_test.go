@@ -126,9 +126,9 @@ func TestCurrentSlotBeforeGenesis(t *testing.T) {
 	}
 }
 
-// initWithSpec connects to a BN whose spec has something replaced
-func initWithSpec(t *testing.T, old, new string, proposers http.HandlerFunc) *CachingConsensusLayer {
-	mock := &mockHandler{t: t, proposers: proposers}
+// initWithSpec connects to a BN whose spec has something replaced. If the BN has another handler, it's for committees.
+func initWithSpec(t *testing.T, old, new string, mock *mockHandler) *CachingConsensusLayer {
+	mock.t = t
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/eth/v1/config/spec" {
 			mock.ServeHTTP(w, r)
@@ -144,6 +144,7 @@ func initWithSpec(t *testing.T, old, new string, proposers http.HandlerFunc) *Ca
 		t.Fatal(err)
 	}
 	cct := setup(t, u)
+	cct.ccl.needCommittees = mock.h != nil
 	if err := cct.ccl.Init(cct.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -153,10 +154,10 @@ func initWithSpec(t *testing.T, old, new string, proposers http.HandlerFunc) *Ca
 
 func TestProposersUpdatedEverySlot(t *testing.T) {
 	requests := make(chan struct{}, 100)
-	initWithSpec(t, `"SECONDS_PER_SLOT":"12"`, `"SECONDS_PER_SLOT":"1"`, func(w http.ResponseWriter, _ *http.Request) {
+	initWithSpec(t, `"SECONDS_PER_SLOT":"12"`, `"SECONDS_PER_SLOT":"1"`, &mockHandler{proposers: func(w http.ResponseWriter, _ *http.Request) {
 		requests <- struct{}{}
 		_, _ = fmt.Fprintln(w, `{"data":[]}`)
-	})
+	}})
 
 	// Skip the ones from Init
 	for len(requests) > 0 {
@@ -170,7 +171,7 @@ func TestProposersUpdatedEverySlot(t *testing.T) {
 }
 
 func TestDefaultSlotDuration(t *testing.T) {
-	ccl := initWithSpec(t, "SECONDS_PER_SLOT", "SOMETHING_ELSE", nil)
+	ccl := initWithSpec(t, "SECONDS_PER_SLOT", "SOMETHING_ELSE", &mockHandler{})
 	if ccl.slotDuration != 12*time.Second {
 		t.Fatal("unexpected slot duration", ccl.slotDuration)
 	}
