@@ -54,6 +54,7 @@ Usage of ./rescue-proxy:
     * The user must pass `--grpc-headers=rprnauth=USERNAME:PASSWORD` in this case.
   * The user should use Basic Auth for access (e.g. Beacon Node URL `http://USERNAME:PASSWORD@0.0.0.0:80`)
   * `-hmac-secret` must match the one used with the [Credentials](https://github.com/Rocket-Rescue-Node/credentials) library that generated the username, password
+  * A block can only be requested for the current or next slot, with the RANDAO reveal of that slot's proposer.
 
 ## Contributing
 

@@ -22,6 +22,10 @@ type MockConsensusLayer struct {
 
 	// If set, validator lookups fail with this error
 	LookupErr error
+
+	// The current slot, and the proposers which are known
+	Slot      phase0.Slot
+	Proposers map[phase0.Slot]*consensuslayer.Proposer
 }
 
 func NewMockConsensusLayer(numValidators int, seed string) *MockConsensusLayer {
@@ -165,6 +169,14 @@ func (m *MockConsensusLayer) GetValidatorInfoByPubkey(pubkeys []rptypes.Validato
 
 func (m *MockConsensusLayer) BuilderDomain() phase0.Domain {
 	return phase0.Domain{0x00, 0x00, 0x00, 0x01, 0xaa, 0xbb, 0xcc}
+}
+
+func (m *MockConsensusLayer) CurrentSlot() phase0.Slot {
+	return m.Slot
+}
+
+func (m *MockConsensusLayer) GetProposer(slot phase0.Slot) *consensuslayer.Proposer {
+	return m.Proposers[slot]
 }
 
 func (m *MockConsensusLayer) GetValidators() ([]*apiv1.Validator, error) {

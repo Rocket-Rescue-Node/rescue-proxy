@@ -30,6 +30,8 @@ type ConsensusLayer interface {
 	GetValidatorInfoByPubkey([]rptypes.ValidatorPubkey) (map[rptypes.ValidatorPubkey]*ValidatorInfo, error)
 	GetValidators() ([]*apiv1.Validator, error)
 	BuilderDomain() phase0.Domain
+	CurrentSlot() phase0.Slot
+	GetProposer(phase0.Slot) *Proposer
 }
 
 // CachingConsensusLayer provides rescue-proxy with the consensus layer information needed
@@ -52,7 +54,13 @@ type CachingConsensusLayer struct {
 
 	m             *metrics.MetricsRegistry
 	slotsPerEpoch uint64
+	slotDuration  time.Duration
+	genesisTime   time.Time
 	builderDomain phase0.Domain
+
+	// Who proposes in each slot, for block requests
+	proposers      map[phase0.Epoch]map[phase0.Slot]*Proposer
+	proposersMutex sync.RWMutex
 
 	// Tracks the head update goroutine so Deinit can wait for it to exit
 	wg sync.WaitGroup
@@ -65,6 +73,7 @@ func NewCachingConsensusLayer(bnURL *url.URL, logger *zap.Logger, forceJSON bool
 	out.logger = logger
 	out.forceJSON = forceJSON
 	out.m = metrics.NewMetricsRegistry("consensus_layer")
+	out.proposers = make(map[phase0.Epoch]map[phase0.Slot]*Proposer)
 
 	return out
 }
@@ -105,6 +114,15 @@ func (c *CachingConsensusLayer) Init(ctx context.Context) error {
 	// Don't reuse the last context, as it may have timed out
 	genesisCtx, genesisCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer genesisCancel()
+	c.slotDuration, err = c.client.SlotDuration(genesisCtx)
+	if err != nil {
+		c.logger.Warn("Couldn't get the slot duration, defaulting to 12s", zap.Error(err))
+		c.slotDuration = 12 * time.Second
+	}
+	c.genesisTime, err = c.client.GenesisTime(genesisCtx)
+	if err != nil {
+		return fmt.Errorf("couldn't get the genesis time: %w", err)
+	}
 	c.builderDomain, err = c.computeBuilderDomain(genesisCtx)
 	if err != nil {
 		return fmt.Errorf("couldn't compute the builder domain: %w", err)
@@ -112,9 +130,11 @@ func (c *CachingConsensusLayer) Init(ctx context.Context) error {
 
 	c.logger.Info("Connected to Beacon Node", zap.String("url", c.bnURL.String()))
 
+	c.updateProposers(ctx)
+
 	// Poll for head updates
 	tickerCtx, tickerCtxCancel := context.WithCancel(ctx)
-	ticker := time.NewTicker(12 * time.Second)
+	ticker := time.NewTicker(c.slotDuration)
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
@@ -127,6 +147,8 @@ func (c *CachingConsensusLayer) Init(ctx context.Context) error {
 				tickerCtxCancel()
 				return
 			case <-ticker.C:
+				c.updateProposers(tickerCtx)
+
 				// Poll for head updates
 				syncingCtx, syncingCtxCancel := context.WithTimeout(tickerCtx, 2*time.Second)
 				nodeSyncing, err := c.client.NodeSyncing(syncingCtx, &api.NodeSyncingOpts{

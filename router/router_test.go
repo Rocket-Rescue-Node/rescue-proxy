@@ -1249,23 +1249,23 @@ func TestRouterEndpoints(t *testing.T) {
 
 	username, pw := rt.validAuth(t, false)
 	for request, expected := range map[string]int{
-		"GET /eth/v1/node/health":                             http.StatusOK,
-		"GET /eth/v1/events?topics=head":                      http.StatusOK,
-		"GET /eth/v3/validator/blocks/123?randao_reveal=0x00": http.StatusOK,
-		"GET /eth/v1/beacon/states/head/validators/0xabcd":    http.StatusOK,
-		"POST /eth/v1/validator/liveness/123":                 http.StatusOK,
-		"POST /eth/v1/validator/prepare_beacon_proposer":      http.StatusOK,
-		"POST /eth/v1/beacon/pool/voluntary_exits":            http.StatusOK,
-		"POST /eth/v1/beacon/blinded_blocks":                  http.StatusOK,
-		"POST /prysm/validators/performance":                  http.StatusOK,
-		"GET /":                                               http.StatusNotFound,
-		"GET /lighthouse/logs":                                http.StatusNotFound,
-		"POST /lighthouse/finalize":                           http.StatusNotFound,
-		"DELETE /prysm/v1/node/trusted_peers/x":               http.StatusNotFound,
-		"PUT /teku/v1/admin/log_level":                        http.StatusNotFound,
-		"POST /nimbus/v1/graffiti":                            http.StatusNotFound,
-		"GET /eth/v2/debug/beacon/states/head":                http.StatusNotFound,
-		"GET /eth/v1/node/identity":                           http.StatusNotFound,
+		"GET /eth/v1/node/health":                           http.StatusOK,
+		"GET /eth/v1/events?topics=head":                    http.StatusOK,
+		"GET /eth/v3/validator/blocks/0?randao_reveal=0x00": http.StatusOK,
+		"GET /eth/v1/beacon/states/head/validators/0xabcd":  http.StatusOK,
+		"POST /eth/v1/validator/liveness/123":               http.StatusOK,
+		"POST /eth/v1/validator/prepare_beacon_proposer":    http.StatusOK,
+		"POST /eth/v1/beacon/pool/voluntary_exits":          http.StatusOK,
+		"POST /eth/v1/beacon/blinded_blocks":                http.StatusOK,
+		"POST /prysm/validators/performance":                http.StatusOK,
+		"GET /":                                             http.StatusNotFound,
+		"GET /lighthouse/logs":                              http.StatusNotFound,
+		"POST /lighthouse/finalize":                         http.StatusNotFound,
+		"DELETE /prysm/v1/node/trusted_peers/x":             http.StatusNotFound,
+		"PUT /teku/v1/admin/log_level":                      http.StatusNotFound,
+		"POST /nimbus/v1/graffiti":                          http.StatusNotFound,
+		"GET /eth/v2/debug/beacon/states/head":              http.StatusNotFound,
+		"GET /eth/v1/node/identity":                         http.StatusNotFound,
 		// These need guards before they can be allowed
 		"POST /eth/v1/validator/proposer_preferences": http.StatusNotFound,
 		"POST /eth/v1/validator/builder_preferences":  http.StatusNotFound,
@@ -1306,12 +1306,11 @@ func TestRouterQueryFeeRecipient(t *testing.T) {
 	go rt.start()
 
 	// These have to reach the beacon node exactly as they were sent
-	const others = "randao_reveal=0xAb&graffiti=0x12%2C&builder_selection=a,b&skip_randao_verification"
+	const others = "graffiti=0x12%2C&builder_selection=a,b&blinded_local&randao_reveal=0xab"
 	username, pw := rt.validAuth(t, false)
 	for query, expected := range map[string]string{
-		"":                   "",
-		others:               others,
-		"fee_recipient=0x12": "",
+		others:                                  others,
+		"fee_recipient=0x12&randao_reveal=0xab": "randao_reveal=0xab",
 		others + "&fee_recipient=0x12&strict_fee_recipient_check=true":           others,
 		"fee_recipient=0x12&" + others + "&fee_recipient=0x34":                   others,
 		"fee%5Frecipient=0x12&%66ee_recipient=0x12&" + others:                    others,
@@ -1319,7 +1318,7 @@ func TestRouterQueryFeeRecipient(t *testing.T) {
 		others + "&%5Bfee_recipient%5D=0x12&fee_recipient%5B0%5D=0x12":           others,
 		"fee_recipient=0x%zz&fee_recipient%zz=0x12&Fee_Recipient=0x12&" + others: others,
 	} {
-		code, body := rt.request(t, username, pw, http.MethodGet, "/eth/v3/validator/blocks/123?"+query, "")
+		code, body := rt.request(t, username, pw, http.MethodGet, "/eth/v3/validator/blocks/0?"+query, "")
 		if code != http.StatusOK {
 			t.Fatal("unexpected response", code, body)
 		}
