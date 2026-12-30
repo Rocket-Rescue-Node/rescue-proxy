@@ -55,6 +55,7 @@ Usage of ./rescue-proxy:
   * The user should use Basic Auth for access (e.g. Beacon Node URL `http://USERNAME:PASSWORD@0.0.0.0:80`)
   * `-hmac-secret` must match the one used with the [Credentials](https://github.com/Rocket-Rescue-Node/credentials) library that generated the username, password
   * A block can only be requested for the current or next slot, with the RANDAO reveal of that slot's proposer.
+  * A `register_validator` request can have up to 2,000 registrations. Each node's requests are checked one at a time, and get a 429 if they have to wait for more than 5 seconds.
 
 ## Contributing
 
