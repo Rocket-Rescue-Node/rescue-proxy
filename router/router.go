@@ -3,6 +3,7 @@ package router
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -40,6 +41,8 @@ type ProxyRouter struct {
 	m    *metrics.MetricsRegistry
 	gm   *metrics.MetricsRegistry
 	auth *auth
+
+	registrationLimiter *registrationLimiter
 }
 
 type authInfo struct {
@@ -286,20 +289,25 @@ func (pr *ProxyRouter) prepareBeaconProposerGuard(proposers gbp.PrepareBeaconPro
 	return gbp.Allowed, nil
 }
 
-func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRequest, ctx context.Context) (gbp.AuthenticationStatus, error) {
-	pr.m.Counter("register_validator").Inc()
-
-	authInfo, err := pr.readContext(ctx)
-	if err != nil {
-		pr.Logger.Warn("Error reading cached data from request context", zap.Error(err))
-		return gbp.InternalError, nil
+// verifyRegistrations checks the signature of each registration, and returns their pubkeys in the same order.
+func (pr *ProxyRouter) verifyRegistrations(validators gbp.RegisterValidatorRequest, authInfo authInfo, ctx context.Context) ([]rptypes.ValidatorPubkey, gbp.AuthenticationStatus, error) {
+	release, err := pr.registrationLimiter.acquire(ctx, authInfo.nodeAddr)
+	if errors.Is(err, errTooManyRegistrations) {
+		pr.m.Counter("register_validator_rate_limited").Inc()
+		pr.Logger.Warn("Refusing register_validator request, as others are still being checked",
+			zap.Int("count", len(validators)), zap.String("node", authInfo.nodeAddr.String()))
+		return nil, gbp.TooManyRequests, err
 	}
+	if err != nil {
+		return nil, gbp.InternalError, err
+	}
+	defer release()
 
 	pubkeys := make([]rptypes.ValidatorPubkey, 0, len(validators))
 	for _, validator := range validators {
 		// Checking a lot of signatures takes a while, so stop if the client has gone away
 		if err := ctx.Err(); err != nil {
-			return gbp.InternalError, err
+			return nil, gbp.InternalError, err
 		}
 
 		pubkeyStr := strings.TrimPrefix(validator.Message.Pubkey, "0x")
@@ -307,7 +315,7 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 		pubkey, err := rptypes.HexToValidatorPubkey(pubkeyStr)
 		if err != nil {
 			pr.Logger.Warn("Malformed pubkey in register_validator_request", zap.Error(err), zap.String("pubkey", pubkeyStr))
-			return gbp.BadRequest, fmt.Errorf("error parsing pubkey from request body: %v", err)
+			return nil, gbp.BadRequest, fmt.Errorf("error parsing pubkey from request body: %v", err)
 		}
 
 		// The signature proves that whoever has custody of the validator chose this fee recipient. It could be
@@ -317,9 +325,33 @@ func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRe
 		if err := verifyRegistration(validator, pr.CL.BuilderDomain()); err != nil {
 			pr.m.Counter("register_validator_invalid_signature").Inc()
 			pr.Logger.Warn("Invalid signature in register_validator request", zap.Error(err), zap.String("pubkey", pubkey.String()))
-			return gbp.BadRequest, fmt.Errorf("error verifying registration for pubkey %s: %w", pubkey.String(), err)
+			return nil, gbp.BadRequest, fmt.Errorf("error verifying registration for pubkey %s: %w", pubkey.String(), err)
 		}
 		pubkeys = append(pubkeys, pubkey)
+	}
+
+	return pubkeys, gbp.Allowed, nil
+}
+
+func (pr *ProxyRouter) registerValidatorGuard(validators gbp.RegisterValidatorRequest, ctx context.Context) (gbp.AuthenticationStatus, error) {
+	pr.m.Counter("register_validator").Inc()
+
+	authInfo, err := pr.readContext(ctx)
+	if err != nil {
+		pr.Logger.Warn("Error reading cached data from request context", zap.Error(err))
+		return gbp.InternalError, nil
+	}
+
+	if len(validators) > maxRegistrations {
+		pr.m.Counter("register_validator_too_many").Inc()
+		pr.Logger.Warn("Too many registrations in register_validator request",
+			zap.Int("count", len(validators)), zap.String("node", authInfo.nodeAddr.String()))
+		return gbp.BadRequest, fmt.Errorf("can't register %d validators at once, the limit is %d", len(validators), maxRegistrations)
+	}
+
+	pubkeys, authStatus, err := pr.verifyRegistrations(validators, authInfo, ctx)
+	if err != nil {
+		return authStatus, err
 	}
 
 	// Get the pubkey->info map
@@ -525,6 +557,7 @@ func (pr *ProxyRouter) grpcAuthenticate(ctx context.Context, method string, md m
 func (pr *ProxyRouter) Init() {
 	// Initialize the auth handler
 	pr.auth = initAuth(pr.CredentialSecrets)
+	pr.registrationLimiter = newRegistrationLimiter(defaultMaxRegistrationRequests(), registrationMaxWait)
 	for _, id := range pr.auth.credentialManager.PartnerIDs() {
 		pr.Logger.Info(
 			"Loaded partner secret",
