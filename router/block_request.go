@@ -8,11 +8,10 @@ import (
 	"strconv"
 	"strings"
 
+	prysmpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	gbp "github.com/Rocket-Rescue-Node/guarded-beacon-proxy"
-	"github.com/Rocket-Rescue-Node/rescue-proxy/pb"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	prysmpb "github.com/prysmaticlabs/prysm/v4/proto/prysm/v1alpha1"
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/proto"
 )
@@ -111,7 +110,7 @@ func (pr *ProxyRouter) guardGRPCMessage(method string, message []byte, ctx conte
 		return pr.guardBlockRequest(phase0.Slot(request.Slot), request.RandaoReveal, ctx)
 
 	case attestationMethod:
-		attestation := &pb.SingleAttestation{}
+		attestation := &prysmpb.SingleAttestation{}
 		if err := proto.Unmarshal(message, attestation); err != nil {
 			return gbp.BadRequest, err
 		}

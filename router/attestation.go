@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strconv"
 
+	prysmpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	gbp "github.com/Rocket-Rescue-Node/guarded-beacon-proxy"
-	"github.com/Rocket-Rescue-Node/rescue-proxy/pb"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"go.uber.org/zap"
 )
@@ -17,7 +17,7 @@ import (
 const attestationMethod = "/ethereum.eth.v1alpha1.BeaconNodeValidator/ProposeAttestationElectra"
 
 // guardAttestation only lets validators attest for themselves, in the slot and committee they're assigned to.
-func (pr *ProxyRouter) guardAttestation(attestation *pb.SingleAttestation, ctx context.Context) (gbp.AuthenticationStatus, error) {
+func (pr *ProxyRouter) guardAttestation(attestation *prysmpb.SingleAttestation, ctx context.Context) (gbp.AuthenticationStatus, error) {
 	pr.m.Counter("attestation").Inc()
 
 	authInfo, err := pr.readContext(ctx)
@@ -83,7 +83,7 @@ func (pr *ProxyRouter) guardAttestation(attestation *pb.SingleAttestation, ctx c
 }
 
 // attestationData converts the data to a type which can be hashed.
-func attestationData(data *pb.AttestationData) (*phase0.AttestationData, error) {
+func attestationData(data *prysmpb.AttestationData) (*phase0.AttestationData, error) {
 	for _, root := range [][]byte{data.GetBeaconBlockRoot(), data.GetSource().GetRoot(), data.GetTarget().GetRoot()} {
 		if len(root) != phase0.RootLength {
 			return nil, errors.New("invalid root in attestation")

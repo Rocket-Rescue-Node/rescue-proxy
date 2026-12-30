@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/OffchainLabs/prysm/v7/consensus-types/primitives"
+	prysmpb "github.com/OffchainLabs/prysm/v7/proto/prysm/v1alpha1"
 	gbp "github.com/Rocket-Rescue-Node/guarded-beacon-proxy"
 	"github.com/Rocket-Rescue-Node/rescue-proxy/consensuslayer"
 	"github.com/Rocket-Rescue-Node/rescue-proxy/test"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/prysmaticlabs/prysm/v4/consensus-types/primitives"
-	prysmpb "github.com/prysmaticlabs/prysm/v4/proto/prysm/v1alpha1"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 )
