@@ -111,14 +111,16 @@ func (c *CachingConsensusLayer) Init(ctx context.Context) error {
 		c.logger.Debug("Fetched slots per epoch", zap.Uint64("slots", c.slotsPerEpoch))
 	}
 
-	// Don't reuse the last context, as it may have timed out
-	genesisCtx, genesisCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer genesisCancel()
-	c.slotDuration, err = c.client.SlotDuration(genesisCtx)
+	// This comes from the same response, which the client caches. If that timed out, don't wait for it again.
+	c.slotDuration, err = c.client.SlotDuration(speCtx)
 	if err != nil {
 		c.logger.Warn("Couldn't get the slot duration, defaulting to 12s", zap.Error(err))
 		c.slotDuration = 12 * time.Second
 	}
+
+	// Don't reuse the last context, as it may have timed out
+	genesisCtx, genesisCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer genesisCancel()
 	c.genesisTime, err = c.client.GenesisTime(genesisCtx)
 	if err != nil {
 		return fmt.Errorf("couldn't get the genesis time: %w", err)

@@ -538,3 +538,37 @@ func TestBuilderDomain(t *testing.T) {
 		t.Fatal("unexpected domain", domain)
 	}
 }
+
+func TestInitWithSlowSpec(t *testing.T) {
+	handler := &mockHandler{
+		t: t,
+		h: func(w http.ResponseWriter, r *http.Request) {
+		},
+	}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/eth/v1/config/spec" {
+			// Never answer, so that the client times out
+			<-r.Context().Done()
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(s.Close)
+
+	u, err := url.Parse(s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cct := setup(t, u)
+	if err := cct.ccl.Init(cct.ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cct.ccl.Deinit)
+
+	if cct.ccl.slotsPerEpoch != 32 {
+		t.Fatalf("expected 32 slots per epoch, got %d", cct.ccl.slotsPerEpoch)
+	}
+	if cct.ccl.slotDuration != 12*time.Second {
+		t.Fatalf("expected a slot duration of 12s, got %s", cct.ccl.slotDuration)
+	}
+}
